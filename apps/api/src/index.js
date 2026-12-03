@@ -7,6 +7,7 @@ import { env } from './config/env.js'
 import { connectDB } from './db.js'
 import { initPlanStore } from './lib/planStore.js'
 import authRouter from './routes/auth.js'
+import ssoRouter from './routes/sso.js'
 import adminRouter from './routes/admin.js'
 import subscriptionsRouter from './routes/subscriptions.js'
 import institutionsRouter from './routes/institutions.js'
@@ -39,6 +40,11 @@ app.use(
 )
 app.use(cookieParser())
 app.use(express.json({ limit: '10kb' }))
+
+// Fablet ID SSO is mounted ahead of the credential rate limiter: the browser
+// hand-off is a GET, and the token exchange is authenticated by a client
+// secret plus a single-use code.
+app.use('/api/auth/sso', ssoRouter)
 
 // Brute-force protection on the auth surface. Reads (session restore, demo
 // identities) are skipped — only credential submissions count — so normal

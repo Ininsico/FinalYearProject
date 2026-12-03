@@ -19,6 +19,18 @@ export default function SignIn() {
   const [demoOpen, setDemoOpen] = useState(false)
   const demoRef = useRef(null)
 
+  // Fablet ID SSO hands the browser back through this page. The `next` value
+  // is an API path on this origin, so a full navigation is required (React
+  // Router would render it as a client-side 404 instead).
+  const next = new URLSearchParams(location.search).get("next")
+  const afterAuth = (user) => {
+    if (next && next.startsWith("/") && !next.startsWith("//")) {
+      window.location.assign(next)
+      return
+    }
+    navigate(homeForRole(user.role), { replace: true })
+  }
+
   const update = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
 
   useEffect(() => {
@@ -48,7 +60,11 @@ export default function SignIn() {
     setNeedsVerify(false)
     try {
       const user = await signIn(form.email.trim(), form.password)
-      navigate(location.state?.from || homeForRole(user.role), { replace: true })
+      if (next) {
+        afterAuth(user)
+      } else {
+        navigate(location.state?.from || homeForRole(user.role), { replace: true })
+      }
     } catch (err) {
       setError(err.message)
       if (err.data?.needsVerification) setNeedsVerify(true)
@@ -63,7 +79,7 @@ export default function SignIn() {
     setError("")
     try {
       const user = await signIn(identity.email, identity.password)
-      navigate(homeForRole(user.role), { replace: true })
+      afterAuth(user)
     } catch (err) {
       setError(err.message)
       setDemoBusy("")

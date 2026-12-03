@@ -92,4 +92,12 @@ export const env = {
     enabled: process.env.INSTANT_LOGIN === 'true',
     password: process.env.INSTANT_DEMO_PASSWORD || 'InstantDemo123',
   },
+
+  // First-party single sign-on. Fablet acts as the identity provider for
+  // artdevelopers.site apps that share this user store.
+  sso: {
+    clientId: process.env.SSO_CLIENT_ID || '',
+    clientSecret: process.env.SSO_CLIENT_SECRET || '',
+    redirectUri: process.env.SSO_REDIRECT_URI || '',
+  },
 }
