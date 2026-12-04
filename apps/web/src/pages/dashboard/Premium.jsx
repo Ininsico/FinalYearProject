@@ -45,13 +45,14 @@ export default function StudentPremium() {
           </dl>
           <p className="mt-6 flex items-start gap-2 text-step--1 leading-relaxed text-ink-600">
             <Sparkle size={15} weight="bold" className="mt-0.5 shrink-0 text-accent-ink" aria-hidden="true" />
-            Premium is billed in USDT and activates as soon as the deposit is confirmed on-chain.
+            Premium is billed by card through Stripe or in USDT. Card payments activate as soon
+            as Stripe confirms; crypto activates when the deposit lands on-chain.
           </p>
         </div>
       </div>
 
       <div id="plans" className="mt-12 scroll-mt-28">
-        <BillingPanel audience="student" />
+        <BillingPanel />
       </div>
     </>
   )

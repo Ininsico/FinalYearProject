@@ -57,6 +57,111 @@ payload URL `https://fablet.artdevelopers.site/__deploy/`, content type
 `application/json`, events: `push` only, secret = contents of
 `/opt/fablet-deploy/.secret`.
 
+## Transactional email
+
+All Fablet email (activation, password reset, contact form) goes through the
+self-hosted mail stack on the VM. No third-party email provider is used.
+
+| Piece | Where |
+| --- | --- |
+| docker-mailserver | Docker container `mailserver`, SMTP `25/465/587`, IMAP `143/993` |
+| Mail API (nodemailer bridge) | `/opt/mailapi`, PM2 process `mailapi`, `127.0.0.1:5021` |
+| Public endpoint | `https://mailapi.artdevelopers.site` (nginx → `127.0.0.1:5021`) |
+| API service | `fablet-api`, posts to `/send` with the `X-API-Key` header |
+
+The backend reads these from `/var/www/fablet-src/apps/api/.env`:
+
+```sh
+MAILAPI_URL=https://mailapi.artdevelopers.site
+MAILAPI_KEY=<key from /opt/mailapi/.apikey>
+MAIL_FROM=fablet@artdevelopers.site
+MAIL_FROM_NAME=Fablet
+CONTACT_INBOX=fablet@artdevelopers.site
+```
+
+`/opt/mailapi/.env` holds the SMTP credentials (`SMTP_USER`/`SMTP_PASS`) and
+`ALLOWED_FROM=@artdevelopers.site`. Restart it after changing either file:
+
+```sh
+pm2 restart mailapi --update-env
+```
+
+## Card payments (Stripe)
+
+Card checkout runs alongside the crypto (USDT/Binance) flow. Stripe Checkout
+and the Billing Portal are hosted, so card details never reach Fablet. Plans and
+prices are created server-side from the editable plan catalogue; card charges
+are in USD at par with the USDT list price.
+
+Set these in `/var/www/fablet-src/apps/api/.env` (and in local `apps/api/.env`):
+
+```sh
+APP_URL=https://fablet.artdevelopers.site
+STRIPE_SECRET_KEY=sk_live_...
+STRIPE_PUBLISHABLE_KEY=pk_live_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+STRIPE_CURRENCY=usd
+```
+
+`APP_URL` is the origin used for Checkout return URLs and Billing Portal links.
+It defaults to `FRONTEND_ORIGIN` when omitted. The webhook secret is required
+for card checkout to be offered: renewals, cancellations and failed payments
+are projected into the local subscription from webhook events.
+
+### Webhook
+
+Add an endpoint in the Stripe dashboard pointing at:
+
+```text
+https://fablet.artdevelopers.site/api/subscriptions/stripe/webhook
+```
+
+Subscribe it to these events:
+
+- `checkout.session.completed`
+- `checkout.session.async_payment_succeeded`
+- `customer.subscription.created`
+- `customer.subscription.updated`
+- `customer.subscription.deleted`
+- `invoice.paid`
+- `invoice.payment_failed`
+- `invoice.payment_action_required`
+- `customer.subscription.trial_will_end`
+
+The route is mounted before `express.json()` in `apps/api/src/index.js` so the
+raw body reaches `stripe.webhooks.constructEvent`. Event ids are stored in the
+`stripeevents` collection for idempotency, and subscription writes only happen
+when a projected field actually changes.
+
+For local testing, forward Stripe events to the API port:
+
+```sh
+stripe listen --forward-to localhost:4000/api/subscriptions/stripe/webhook
+stripe trigger checkout.session.completed
+```
+
+The `stripe listen` command prints a `whsec_...` secret for local
+`STRIPE_WEBHOOK_SECRET`.
+
+### Billing portal
+
+Enable the customer portal in the Stripe dashboard (test and live modes
+separately). The default configuration already supports updating a card,
+viewing invoices and canceling a subscription. Fablet opens the portal from the
+billing page and returns the customer to `/dashboard/premium` or
+`/institution/billing`.
+
+### Behaviour notes
+
+- Existing card subscriptions are updated in place for plan changes; Fablet
+  never creates a second subscription for the same account.
+- A live card subscription blocks new crypto checkout until it is canceled, so
+  the same period cannot be charged twice.
+- Starting card checkout expires any waiting crypto intent.
+- Admin price edits apply to new checkouts and plan changes. Existing Stripe
+  subscriptions keep the Stripe price they were created with until changed in
+  the Stripe dashboard.
+
 ## Repository layout (November 2026 restructure)
 
 | Before | After |

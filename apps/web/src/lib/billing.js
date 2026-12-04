@@ -10,11 +10,14 @@ export function fetchPlans(audience) {
   return api(`/api/subscriptions/plans${audience ? `?audience=${audience}` : ""}`)
 }
 
-/** Open a crypto payment intent; returns the deposit address and window. */
-export function startCheckout(planId) {
+/**
+ * Start a paid period. `provider` is "stripe" for hosted card checkout or
+ * "crypto" for a USDT deposit intent.
+ */
+export function startCheckout(planId, provider = "crypto") {
   return api("/api/subscriptions/checkout", {
     method: "POST",
-    body: JSON.stringify({ planId, provider: "crypto" }),
+    body: JSON.stringify({ planId, provider }),
   })
 }
 
@@ -24,6 +27,24 @@ export function confirmPayment(intentId) {
     method: "POST",
     body: JSON.stringify(intentId ? { intentId } : {}),
   })
+}
+
+/** Reconcile a Stripe Checkout Session from the success URL. */
+export function confirmStripeCheckout(sessionId) {
+  return api("/api/subscriptions/stripe/confirm", {
+    method: "POST",
+    body: JSON.stringify({ sessionId }),
+  })
+}
+
+/** Open the hosted Stripe Billing Portal. */
+export function openBillingPortal() {
+  return api("/api/subscriptions/stripe/portal", { method: "POST" })
+}
+
+/** Abandon the waiting crypto intent so another method can be chosen. */
+export function cancelCryptoIntent() {
+  return api("/api/subscriptions/crypto/cancel", { method: "POST" })
 }
 
 export function cancelSubscription() {

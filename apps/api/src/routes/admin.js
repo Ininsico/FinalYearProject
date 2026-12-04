@@ -19,8 +19,17 @@ import {
   activateSubscription,
   cancelSubscription,
   getSubscription,
+  redactStripeId,
   resumeSubscription,
 } from '../lib/subscriptions.js'
+import {
+  billingMode,
+  cancelStripeSubscription,
+  listAllStripeInvoices,
+  resumeStripeSubscription,
+  stripeConfigured,
+  webhookConfigured,
+} from '../lib/stripe.js'
 import { listAudit, recordAudit } from '../lib/audit.js'
 import { FEATURES } from '../config/plans.js'
 import { allPlans, planById, planEntitlementsOf, reloadPlanStore } from '../lib/planStore.js'
@@ -533,6 +542,10 @@ function serializeSubscription(row) {
     canceledAt: row.canceledAt,
     activatedAt: row.activatedAt,
     lastPaymentReference: row.lastPaymentReference,
+    stripeCustomer: redactStripeId(row.stripeCustomerId),
+    stripeSubscription: redactStripeId(row.stripeSubscriptionId),
+    stripeStatus: row.stripeStatus ?? null,
+    cancelAtPeriodEnd: Boolean(row.cancelAtPeriodEnd),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     entitlements: plan?.entitlements ?? { seats: 1, features: [] },
@@ -779,6 +792,11 @@ router.post('/subscriptions/:accountId/activate', requireAdmin, async (req, res)
 
   const subscription = await Subscription.findOne({ accountId: req.params.accountId })
   if (!subscription) return res.status(404).json({ error: 'Subscription not found' })
+  if (subscription.provider === 'stripe' && subscription.stripeSubscriptionId) {
+    return res.status(409).json({
+      error: 'This subscription is managed by Stripe. Use the Stripe dashboard or billing portal.',
+    })
+  }
 
   await activateSubscription({
     accountType: subscription.accountType,
@@ -805,7 +823,25 @@ router.post('/subscriptions/:accountId/cancel', requireAdmin, async (req, res) =
   const subscription = await Subscription.findOne({ accountId: req.params.accountId })
   if (!subscription) return res.status(404).json({ error: 'Subscription not found' })
 
-  await cancelSubscription(subscription.accountType, subscription.accountId.split(':')[1])
+  try {
+    if (subscription.provider === 'stripe' && subscription.stripeSubscriptionId) {
+      await cancelStripeSubscription({
+        accountType: subscription.accountType,
+        id: subscription.accountId.split(':')[1],
+        stripeSubscriptionId: subscription.stripeSubscriptionId,
+      })
+    } else {
+      await cancelSubscription(subscription.accountType, subscription.accountId.split(':')[1])
+    }
+  } catch (error) {
+    if (error?.status || String(error?.type || '').startsWith('Stripe')) {
+      return res.status(error.status || 502).json({
+        error: error.status ? error.message : 'Stripe could not complete that request.',
+      })
+    }
+    throw error
+  }
+
   const fresh = await Subscription.findOne({ accountId: req.params.accountId })
 
   await recordAudit({
@@ -823,7 +859,25 @@ router.post('/subscriptions/:accountId/resume', requireAdmin, async (req, res) =
   const subscription = await Subscription.findOne({ accountId: req.params.accountId })
   if (!subscription) return res.status(404).json({ error: 'Subscription not found' })
 
-  await resumeSubscription(subscription.accountType, subscription.accountId.split(':')[1])
+  try {
+    if (subscription.provider === 'stripe' && subscription.stripeSubscriptionId) {
+      await resumeStripeSubscription({
+        accountType: subscription.accountType,
+        id: subscription.accountId.split(':')[1],
+        stripeSubscriptionId: subscription.stripeSubscriptionId,
+      })
+    } else {
+      await resumeSubscription(subscription.accountType, subscription.accountId.split(':')[1])
+    }
+  } catch (error) {
+    if (error?.status || String(error?.type || '').startsWith('Stripe')) {
+      return res.status(error.status || 502).json({
+        error: error.status ? error.message : 'Stripe could not complete that request.',
+      })
+    }
+    throw error
+  }
+
   const fresh = await Subscription.findOne({ accountId: req.params.accountId })
 
   await recordAudit({
@@ -858,6 +912,20 @@ router.patch('/subscriptions/:accountId', requireAdmin, async (req, res) => {
   if (!subscription) return res.status(404).json({ error: 'Subscription not found' })
 
   const data = parsed.data
+  if (
+    subscription.provider === 'stripe' &&
+    subscription.stripeSubscriptionId &&
+    (data.planId ||
+      data.status ||
+      data.seats !== undefined ||
+      data.currentPeriodStart ||
+      data.currentPeriodEnd)
+  ) {
+    return res.status(409).json({
+      error: 'Plan, status and period are managed by Stripe for this account.',
+    })
+  }
+
   const before = {
     planId: subscription.planId,
     status: subscription.status,
@@ -1170,6 +1238,31 @@ router.delete('/courses/:id', requireAdmin, async (req, res) => {
 })
 
 // --- Payments ---
+
+/** Recent card invoices, kept separate from the crypto intent ledger. */
+router.get('/stripe/payments', requireAdmin, async (req, res) => {
+  if (!stripeConfigured()) {
+    return res.json({
+      configured: false,
+      webhookConfigured: false,
+      mode: billingMode(),
+      invoices: [],
+    })
+  }
+
+  try {
+    const invoices = await listAllStripeInvoices(50)
+    return res.json({
+      configured: true,
+      webhookConfigured: webhookConfigured(),
+      mode: billingMode(),
+      invoices,
+    })
+  } catch (error) {
+    console.error('[admin] stripe invoices failed:', error?.message || error)
+    return res.status(502).json({ error: 'Could not load Stripe invoices' })
+  }
+})
 
 router.get('/payments', requireAdmin, async (req, res) => {
   const intents = await listIntents()

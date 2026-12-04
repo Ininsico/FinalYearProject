@@ -20,6 +20,7 @@ const shape = (row) => ({
     seats: row.entitlements?.seats ?? 1,
     features: row.entitlements?.features ?? [],
   },
+  stripeProductId: row.stripeProductId ?? null,
 })
 
 const staticFallback = () =>

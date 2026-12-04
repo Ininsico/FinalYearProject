@@ -11,13 +11,43 @@ import {
   findIntent,
   findOpenIntent,
   listIntents,
+  markIntentStatus,
   reconcilePayments,
   serializeIntent,
 } from '../lib/payments.js'
-import { activateSubscription, entitlementsFor } from '../lib/subscriptions.js'
+import {
+  activateSubscription,
+  cancelSubscription,
+  entitlementsFor,
+  resumeSubscription,
+} from '../lib/subscriptions.js'
+import {
+  billingEnabled,
+  billingMode,
+  cancelStripeSubscription,
+  confirmStripeCheckout,
+  createBillingPortalSession,
+  listStripeInvoices,
+  resumeStripeSubscription,
+  startStripeCheckout,
+  stripeConfigured,
+  webhookConfigured,
+} from '../lib/stripe.js'
+import Subscription from '../models/Subscription.js'
 import { recordAudit } from '../lib/audit.js'
 
 const router = Router()
+
+const accountIdOf = (account) => `${account.type}:${account.id}`
+
+function stripeFailure(res, error) {
+  console.error('[stripe]', error?.message || error)
+  if (error?.status) return res.status(error.status).json({ error: error.message })
+  return res.status(502).json({ error: 'Stripe could not complete that request. Try again.' })
+}
+
+const isStripeError = (error) =>
+  Boolean(error?.status || String(error?.type || '').startsWith('Stripe'))
 
 /** Public: the plan catalogue, so marketing pages can render real prices. */
 router.get('/plans', (req, res) => {
@@ -33,27 +63,25 @@ router.use(requireAuth, resolveAccount, attachEntitlements)
 
 /** The whole billing state of the account in one read. */
 router.get('/', async (req, res) => {
+  const accountId = accountIdOf(req.account)
   const entitlements = await entitlementsFor(req.account.type, req.account.id)
-  const [open, intents] = await Promise.all([
-    findOpenIntent(`${req.account.type}:${req.account.id}`),
-    listIntents({ accountId: `${req.account.type}:${req.account.id}` }),
+  const [open, intents, stripeRow] = await Promise.all([
+    findOpenIntent(accountId),
+    listIntents({ accountId }),
+    stripeConfigured() ? Subscription.findOne({ accountId }).select('stripeCustomerId') : null,
   ])
 
-  res.json({
-    account: { type: req.account.type, id: req.account.id },
-    ...entitlements,
-    plans: plansForAudience(req.account.type),
-    providers: [
-      {
-        id: 'crypto',
-        label: `Crypto (${env.binance.coin})`,
-        available: env.binance.configured,
-        asset: env.binance.coin,
-        network: env.binance.network,
-      },
-    ],
-    openIntent: serializeIntent(open),
-    invoices: intents.slice(0, 25).map((intent) => ({
+  let cardInvoices = []
+  if (stripeRow?.stripeCustomerId) {
+    try {
+      cardInvoices = await listStripeInvoices(stripeRow.stripeCustomerId)
+    } catch (error) {
+      console.error('[stripe] invoice list failed:', error?.message || error)
+    }
+  }
+
+  const invoices = [
+    ...intents.slice(0, 25).map((intent) => ({
       id: String(intent._id),
       reference: intent.reference,
       planName: intent.planName,
@@ -65,15 +93,55 @@ router.get('/', async (req, res) => {
       createdAt: intent.createdAt,
       confirmedAt: intent.confirmedAt,
     })),
+    ...cardInvoices,
+  ]
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+    .slice(0, 25)
+
+  const subscription = entitlements.subscription
+
+  res.json({
+    account: { type: req.account.type, id: req.account.id },
+    ...entitlements,
+    plans: plansForAudience(req.account.type),
+    providers: [
+      {
+        id: 'stripe',
+        label: 'Card (Stripe)',
+        available: billingEnabled(),
+        mode: billingMode(),
+        currency: env.stripe.currency.toUpperCase(),
+        hosted: true,
+      },
+      {
+        id: 'crypto',
+        label: `Crypto (${env.binance.coin})`,
+        available: env.binance.configured,
+        asset: env.binance.coin,
+        network: env.binance.network,
+      },
+    ],
+    stripe: {
+      configured: stripeConfigured(),
+      webhookConfigured: webhookConfigured(),
+      mode: billingMode(),
+      customer: subscription.stripeCustomer,
+      subscription: subscription.stripeSubscription,
+      status: subscription.stripeStatus,
+      cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
+      portalAvailable: Boolean(stripeConfigured() && stripeRow?.stripeCustomerId),
+    },
+    openIntent: serializeIntent(open),
+    invoices,
   })
 })
 
 const checkoutSchema = z.object({
   planId: z.string().min(1),
-  provider: z.literal('crypto').optional(),
+  provider: z.enum(['crypto', 'stripe']).optional(),
 })
 
-/** Start a paid period. The money goes through a crypto payment intent. */
+/** Start a paid period through Stripe Checkout or a crypto payment intent. */
 router.post('/checkout', async (req, res, next) => {
   try {
     const parsed = checkoutSchema.safeParse(req.body ?? {})
@@ -88,7 +156,46 @@ router.post('/checkout', async (req, res, next) => {
       return res.status(400).json({ error: 'That plan is free — nothing to pay' })
     }
 
-    const accountId = `${req.account.type}:${req.account.id}`
+    const provider = parsed.data.provider ?? 'crypto'
+
+    if (provider === 'stripe') {
+      try {
+        const result = await startStripeCheckout({
+          accountType: req.account.type,
+          id: req.account.id,
+          user: req.user,
+          plan,
+        })
+        await recordAudit({
+          actor: { id: String(req.user._id), email: req.user.email },
+          action: 'subscription.stripe_checkout',
+          targetType: req.account.type,
+          targetId: req.account.id,
+          after: { planId: plan.id, mode: result.mode },
+        })
+        return res.status(result.mode === 'updated' ? 200 : 201).json(result)
+      } catch (error) {
+        return stripeFailure(res, error)
+      }
+    }
+
+    const entitlements = await entitlementsFor(req.account.type, req.account.id)
+    const subscription = entitlements.subscription
+    if (
+      subscription.provider === 'stripe' &&
+      subscription.stripeSubscription &&
+      ['active', 'trialing', 'canceled'].includes(subscription.status)
+    ) {
+      return res.status(409).json({
+        error: `This account is billed by card${
+          subscription.currentPeriodEnd
+            ? ` until ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
+            : ''
+        }. Manage the card subscription before paying by crypto.`,
+      })
+    }
+
+    const accountId = accountIdOf(req.account)
     const existing = await findOpenIntent(accountId)
     if (existing) {
       return res.status(409).json({
@@ -126,15 +233,16 @@ router.post('/checkout', async (req, res, next) => {
 
 const confirmSchema = z.object({ intentId: z.string().optional() })
 
-/** Confirm the open payment and, if it landed, start the period. */
+/** Confirm the open crypto payment and, if it landed, start the period. */
 router.post('/confirm', async (req, res, next) => {
   try {
     const parsed = confirmSchema.safeParse(req.body ?? {})
-    const accountId = `${req.account.type}:${req.account.id}`
+    const accountId = accountIdOf(req.account)
 
-    const target = parsed.success && parsed.data.intentId
-      ? await findIntent(parsed.data.intentId)
-      : await findOpenIntent(accountId)
+    const target =
+      parsed.success && parsed.data.intentId
+        ? await findIntent(parsed.data.intentId)
+        : await findOpenIntent(accountId)
 
     if (!target || target.accountId !== accountId) {
       return res.status(404).json({ error: 'No payment is waiting for this account' })
@@ -170,10 +278,81 @@ router.post('/confirm', async (req, res, next) => {
   }
 })
 
+const stripeConfirmSchema = z.object({ sessionId: z.string().min(1) })
+
+/** Confirm the Stripe Checkout Session in the success URL (webhook fallback). */
+router.post('/stripe/confirm', async (req, res) => {
+  try {
+    const parsed = stripeConfirmSchema.safeParse(req.body ?? {})
+    if (!parsed.success) return res.status(400).json({ error: 'Missing checkout session' })
+
+    const result = await confirmStripeCheckout({
+      sessionId: parsed.data.sessionId,
+      accountId: accountIdOf(req.account),
+    })
+
+    if (result.settled) {
+      await recordAudit({
+        actor: { id: String(req.user._id), email: req.user.email },
+        action: 'subscription.stripe_activated',
+        targetType: req.account.type,
+        targetId: req.account.id,
+        after: { planId: result.subscription?.planId },
+      })
+    }
+
+    return res.json(result)
+  } catch (error) {
+    return stripeFailure(res, error)
+  }
+})
+
+/** Hosted Stripe Billing Portal for card details, invoices and cancellation. */
+router.post('/stripe/portal', async (req, res) => {
+  try {
+    const url = await createBillingPortalSession({
+      accountType: req.account.type,
+      id: req.account.id,
+      user: req.user,
+    })
+    return res.json({ url })
+  } catch (error) {
+    return stripeFailure(res, error)
+  }
+})
+
+/** Abandon the waiting crypto intent so the account can switch methods. */
+router.post('/crypto/cancel', async (req, res, next) => {
+  try {
+    const open = await findOpenIntent(accountIdOf(req.account))
+    if (!open) return res.status(404).json({ error: 'No crypto payment is waiting' })
+    const intent = await markIntentStatus({
+      id: open._id,
+      status: 'expired',
+      note: 'Canceled by the account owner.',
+    })
+    return res.json({ intent: serializeIntent(intent) })
+  } catch (error) {
+    next(error)
+  }
+})
+
 router.post('/cancel', async (req, res, next) => {
   try {
-    const { cancelSubscription } = await import('../lib/subscriptions.js')
-    const subscription = await cancelSubscription(req.account.type, req.account.id)
+    const accountId = accountIdOf(req.account)
+    const row = await Subscription.findOne({ accountId })
+    let subscription
+
+    if (row?.provider === 'stripe' && row.stripeSubscriptionId) {
+      subscription = await cancelStripeSubscription({
+        accountType: req.account.type,
+        id: req.account.id,
+        stripeSubscriptionId: row.stripeSubscriptionId,
+      })
+    } else {
+      subscription = await cancelSubscription(req.account.type, req.account.id)
+    }
+
     await recordAudit({
       actor: { id: String(req.user._id), email: req.user.email },
       action: 'subscription.canceled',
@@ -182,14 +361,27 @@ router.post('/cancel', async (req, res, next) => {
     })
     res.json({ subscription })
   } catch (error) {
+    if (isStripeError(error)) return stripeFailure(res, error)
     next(error)
   }
 })
 
 router.post('/resume', async (req, res, next) => {
   try {
-    const { resumeSubscription } = await import('../lib/subscriptions.js')
-    const subscription = await resumeSubscription(req.account.type, req.account.id)
+    const accountId = accountIdOf(req.account)
+    const row = await Subscription.findOne({ accountId })
+    let subscription
+
+    if (row?.provider === 'stripe' && row.stripeSubscriptionId) {
+      subscription = await resumeStripeSubscription({
+        accountType: req.account.type,
+        id: req.account.id,
+        stripeSubscriptionId: row.stripeSubscriptionId,
+      })
+    } else {
+      subscription = await resumeSubscription(req.account.type, req.account.id)
+    }
+
     await recordAudit({
       actor: { id: String(req.user._id), email: req.user.email },
       action: 'subscription.resumed',
@@ -198,6 +390,7 @@ router.post('/resume', async (req, res, next) => {
     })
     res.json({ subscription })
   } catch (error) {
+    if (isStripeError(error)) return stripeFailure(res, error)
     next(error)
   }
 })

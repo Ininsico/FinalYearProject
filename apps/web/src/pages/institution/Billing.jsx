@@ -8,13 +8,14 @@ export default function InstitutionBilling() {
         <p className="eyebrow">Billing</p>
         <h1 className="display mt-3 text-step-3 text-ink-950">Subscription</h1>
         <p className="mt-4 max-w-[56ch] leading-relaxed text-ink-600">
-          Pay in USDT. Your subscription activates the moment the deposit is confirmed on-chain,
-          and covers every seat in the institution.
+          Pay by card through Stripe or in USDT. Card payments activate as soon as Stripe
+          confirms; crypto activates when the deposit lands on-chain. Either way, the plan covers
+          every seat in the institution.
         </p>
       </div>
 
       <div className="mt-10 grid gap-6 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-        <BillingPanel audience="institution" />
+        <BillingPanel />
         <VideoAgentCard upgradeTo="/institution/billing" />
       </div>
     </>

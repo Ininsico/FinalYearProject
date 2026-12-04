@@ -55,6 +55,7 @@ export default function AdminSubscriptionDetail() {
   useEffect(() => { load() }, [load])
 
   const sub = data?.subscription
+  const stripeManaged = Boolean(sub?.provider === "stripe" && sub?.stripeSubscription)
 
   const dirty = useMemo(() => {
     if (!sub || !form) return {}
@@ -175,7 +176,7 @@ export default function AdminSubscriptionDetail() {
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <label className="block">
                   <span className="mb-2 block text-step--1 font-medium text-ink-700">Plan</span>
-                  <select value={form.planId} onChange={set("planId")} disabled={working} className="field">
+                  <select value={form.planId} onChange={set("planId")} disabled={working || stripeManaged} className="field">
                     {plans.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name} · {p.amountUsdt === 0 ? "Free" : `${p.amountUsdt} USDT`}
@@ -185,7 +186,7 @@ export default function AdminSubscriptionDetail() {
                 </label>
                 <label className="block">
                   <span className="mb-2 block text-step--1 font-medium text-ink-700">Status</span>
-                  <select value={form.status} onChange={set("status")} disabled={working} className="field">
+                  <select value={form.status} onChange={set("status")} disabled={working || stripeManaged} className="field">
                     {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
                   </select>
                 </label>
@@ -197,17 +198,17 @@ export default function AdminSubscriptionDetail() {
                     max={1000}
                     value={form.seats}
                     onChange={set("seats")}
-                    disabled={working}
+                    disabled={working || stripeManaged}
                     className="field tabular"
                   />
                 </label>
                 <label className="block">
                   <span className="mb-2 block text-step--1 font-medium text-ink-700">Period start</span>
-                  <input type="datetime-local" value={form.currentPeriodStart} onChange={set("currentPeriodStart")} disabled={working} className="field" />
+                  <input type="datetime-local" value={form.currentPeriodStart} onChange={set("currentPeriodStart")} disabled={working || stripeManaged} className="field" />
                 </label>
                 <label className="block">
                   <span className="mb-2 block text-step--1 font-medium text-ink-700">Period end</span>
-                  <input type="datetime-local" value={form.currentPeriodEnd} onChange={set("currentPeriodEnd")} disabled={working} className="field" />
+                  <input type="datetime-local" value={form.currentPeriodEnd} onChange={set("currentPeriodEnd")} disabled={working || stripeManaged} className="field" />
                 </label>
               </div>
 
@@ -215,8 +216,8 @@ export default function AdminSubscriptionDetail() {
                 <button onClick={save} disabled={working} className="btn btn-primary h-10">
                   {busy === "save" ? <CircleNotch size={15} weight="bold" className="animate-spin" aria-hidden="true" /> : "Save changes"}
                 </button>
-                <button onClick={activate} disabled={working} className="btn btn-accent h-10">
-                  {busy === "activate" ? <CircleNotch size={15} weight="bold" className="animate-spin" aria-hidden="true" /> : "Activate / renew period"}
+                <button onClick={activate} disabled={working || stripeManaged} className="btn btn-accent h-10">
+                  {busy === "activate" ? <CircleNotch size={15} weight="bold" className="animate-spin" aria-hidden="true" /> : stripeManaged ? "Managed by Stripe" : "Activate / renew period"}
                 </button>
                 {sub.status === "canceled" ? (
                   <button onClick={resume} disabled={working} className="btn btn-ghost h-10">
@@ -232,6 +233,12 @@ export default function AdminSubscriptionDetail() {
                   </button>
                 )}
               </div>
+              {stripeManaged && (
+                <p className="mt-3 border-l-2 border-accent-ink bg-accent-soft/40 px-3 py-2 text-[0.78rem] leading-relaxed text-ink-700">
+                  This subscription is synced from Stripe. Plan, status and period changes must be
+                  made in Stripe or the billing portal; cancel and resume are forwarded to Stripe.
+                </p>
+              )}
               <p className="mt-3 text-[0.74rem] text-ink-500">
                 Plan changes adopt the plan's seats. Activating grants a full paid period without a payment
                 (useful for demos and support). Every change is recorded with the acting admin.
@@ -245,6 +252,10 @@ export default function AdminSubscriptionDetail() {
                 ["Activated", fmtDate(sub.activatedAt)],
                 ["Canceled", fmtDate(sub.canceledAt)],
                 ["Provider", sub.provider ?? "—"],
+                ["Stripe status", sub.stripeStatus ?? "—"],
+                ["Card renewal", sub.provider === "stripe" ? (sub.cancelAtPeriodEnd ? "cancels at period end" : "renews automatically") : "—"],
+                ["Stripe customer", sub.stripeCustomer ?? "—"],
+                ["Stripe subscription", sub.stripeSubscription ?? "—"],
                 ["Last payment ref", sub.lastPaymentReference ?? "—"],
                 ["Amount", sub.amountUsdt === 0 ? "Free" : `${sub.amountUsdt} USDT`],
                 ["Created", fmtDate(sub.createdAt)],

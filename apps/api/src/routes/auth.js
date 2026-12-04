@@ -153,7 +153,7 @@ router.get('/me', async (req, res) => {
   }
 })
 
-// --- Password reset (Brevo email + signed reset token) ---
+// --- Password reset (self-hosted mail gateway + signed reset token) ---
 const forgotSchema = z.object({ email: z.string().trim().email() })
 const resetSchema = z
   .object({

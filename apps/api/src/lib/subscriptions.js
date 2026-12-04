@@ -7,6 +7,17 @@ const addDays = (date, days) => new Date(date.getTime() + days * 86400000).toISO
 
 export const accountKey = (accountType, id) => `${accountType}:${id}`
 
+/** Stripe ids are useful for support, but never returned in full to a client. */
+export function redactStripeId(id) {
+  if (!id) return null
+  const text = String(id)
+  const separator = text.indexOf('_')
+  if (separator > 0 && text.length > separator + 5) {
+    return `${text.slice(0, separator + 1)}…${text.slice(-4)}`
+  }
+  return text.length > 8 ? `${text.slice(0, 4)}…${text.slice(-4)}` : '••••'
+}
+
 function normalize(row) {
   const plan = planById(row.planId) ?? planById(defaultPlanFor(row.accountType))
   const entitlements = plan?.entitlements ?? { seats: 1, features: [] }
@@ -25,6 +36,10 @@ function normalize(row) {
     canceledAt: row.canceledAt,
     activatedAt: row.activatedAt,
     lastPaymentReference: row.lastPaymentReference,
+    stripeCustomer: redactStripeId(row.stripeCustomerId),
+    stripeSubscription: redactStripeId(row.stripeSubscriptionId),
+    stripeStatus: row.stripeStatus ?? null,
+    cancelAtPeriodEnd: Boolean(row.cancelAtPeriodEnd),
     entitlements,
     features: entitlements.features,
     history: row.history ?? [],
@@ -113,6 +128,14 @@ export async function activateSubscription({
   subscription.canceledAt = null
   subscription.activatedAt = now.toISOString()
   subscription.lastPaymentReference = reference ?? null
+  // A crypto/admin payment takes over billing. Drop the old Stripe
+  // subscription link so cancel/resume cannot act on an ended subscription,
+  // but keep the customer so a later card checkout reuses it.
+  if (provider && provider !== 'stripe') {
+    subscription.stripeSubscriptionId = null
+    subscription.stripeStatus = null
+    subscription.cancelAtPeriodEnd = false
+  }
   subscription.history = [
     {
       at: now.toISOString(),
@@ -158,7 +181,7 @@ export async function resumeSubscription(accountType, id) {
 
 const isLive = (subscription, now = Date.now()) =>
   subscription.status === 'active' ||
-  (subscription.status === 'trialing' &&
+  ((subscription.status === 'trialing' || subscription.status === 'canceled') &&
     subscription.currentPeriodEnd &&
     Date.parse(subscription.currentPeriodEnd) > now)
 

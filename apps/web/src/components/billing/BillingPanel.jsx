@@ -1,9 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Check, Copy, CircleNotch, Warning, ArrowClockwise, CurrencyCircleDollar } from "@phosphor-icons/react"
+import { useLocation, useNavigate } from "react-router-dom"
+import {
+  Check,
+  Copy,
+  CircleNotch,
+  Warning,
+  ArrowClockwise,
+  ArrowSquareOut,
+  CreditCard,
+  CurrencyCircleDollar,
+  X,
+} from "@phosphor-icons/react"
 import {
   fetchBilling,
   startCheckout,
   confirmPayment,
+  confirmStripeCheckout,
+  openBillingPortal,
+  cancelCryptoIntent,
   cancelSubscription,
   resumeSubscription,
 } from "../../lib/billing"
@@ -14,22 +28,35 @@ const statusTone = (status) => {
   return 'bg-paper-3 text-ink-600'
 }
 
+const providerName = (provider) => (provider === "stripe" ? "Card" : "Crypto")
+
+const amountLabel = (invoice) =>
+  invoice.asset === "USD"
+    ? `$${Number(invoice.amount ?? 0).toFixed(2)}`
+    : `${invoice.amount} ${invoice.asset}`
+
 function Label({ children }) {
   return <p className="eyebrow">{children}</p>
 }
 
 /** Shared by students and institutions — the only difference is the plan set. */
-export default function BillingPanel({ audience }) {
+export default function BillingPanel() {
   const [billing, setBilling] = useState(null)
   const [busy, setBusy] = useState("")
   const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
   const [copied, setCopied] = useState(false)
-  const [now, setNow] = useState(Date.now())
+  const [now, setNow] = useState(0)
+  const [providerChoice, setProviderChoice] = useState("")
   const pollRef = useRef(null)
+  const location = useLocation()
+  const navigate = useNavigate()
 
   const load = useCallback(async () => {
     try {
-      setBilling(await fetchBilling())
+      const data = await fetchBilling()
+      setBilling(data)
+      setNow(Date.now())
       setError("")
     } catch (err) {
       setError(err.message)
@@ -38,6 +65,49 @@ export default function BillingPanel({ audience }) {
 
   useEffect(() => { load() }, [load])
 
+  // Handle the return from hosted Stripe Checkout, then clean the query string.
+  useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    const checkout = params.get("checkout")
+    if (!checkout) return
+
+    let active = true
+
+    async function settle() {
+      if (checkout === "success") {
+        const sessionId = params.get("session_id")
+        if (sessionId) {
+          setBusy("stripe-confirm")
+          try {
+            const res = await confirmStripeCheckout(sessionId)
+            if (!active) return
+            setNotice(
+              res.settled
+                ? "Card payment confirmed. Your plan is active."
+                : "Stripe is still processing the payment. This page will update when it settles."
+            )
+            await load()
+          } catch (err) {
+            if (active) setError(err.message)
+          } finally {
+            if (active) setBusy("")
+          }
+        }
+      } else if (checkout === "cancelled") {
+        setNotice("Card checkout canceled. Nothing was charged.")
+      }
+
+      if (!active) return
+      params.delete("checkout")
+      params.delete("session_id")
+      const query = params.toString()
+      navigate(`${location.pathname}${query ? `?${query}` : ""}`, { replace: true })
+    }
+
+    settle()
+    return () => { active = false }
+  }, [location.pathname, location.search, load, navigate])
+
   // Tick so the payment-window countdown moves.
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30000)
@@ -45,6 +115,13 @@ export default function BillingPanel({ audience }) {
   }, [])
 
   const openIntent = billing?.openIntent
+
+  // Derive the selected method from the current payload so it stays valid
+  // when the provider list changes, without an extra synchronising effect.
+  const availableProviders = (billing?.providers ?? []).filter((p) => p.available)
+  const provider = availableProviders.some((p) => p.id === providerChoice)
+    ? providerChoice
+    : availableProviders[0]?.id ?? ""
 
   // While an intent is open, ask the server to check the chain periodically.
   useEffect(() => {
@@ -62,9 +139,24 @@ export default function BillingPanel({ audience }) {
   async function choosePlan(planId) {
     setBusy(planId)
     setError("")
+    setNotice("")
     try {
-      await startCheckout(planId)
-      await load()
+      if (provider === "stripe") {
+        const res = await startCheckout(planId, "stripe")
+        if (res.url) {
+          window.location.assign(res.url)
+          return
+        }
+        setNotice(
+          res.mode === "updated"
+            ? "Your card plan was updated."
+            : "Card subscription updated."
+        )
+        await load()
+      } else {
+        await startCheckout(planId, "crypto")
+        await load()
+      }
     } catch (err) {
       setError(err.message)
     } finally {
@@ -94,11 +186,46 @@ export default function BillingPanel({ audience }) {
     } catch { /* clipboard blocked */ }
   }
 
+  async function cancelWaitingPayment() {
+    setBusy("cancel-intent")
+    setError("")
+    try {
+      await cancelCryptoIntent()
+      await load()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy("")
+    }
+  }
+
+  async function manageBilling() {
+    setBusy("portal")
+    setError("")
+    try {
+      const res = await openBillingPortal()
+      if (res.url) window.location.assign(res.url)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy("")
+    }
+  }
+
   async function toggleCancel() {
     setBusy("cancel")
+    setError("")
+    setNotice("")
     try {
-      if (billing.subscription.status === "canceled") await resumeSubscription()
-      else await cancelSubscription()
+      const scheduled =
+        billing.subscription.cancelAtPeriodEnd || billing.subscription.status === "canceled"
+      if (scheduled) {
+        await resumeSubscription()
+        setNotice("Your subscription will renew automatically.")
+      } else {
+        await cancelSubscription()
+        setNotice("Cancellation scheduled. Access continues until the period ends.")
+      }
       await load()
     } catch (err) {
       setError(err.message)
@@ -117,6 +244,10 @@ export default function BillingPanel({ audience }) {
   }
 
   const { subscription, live, plans, invoices } = billing
+  const showProviderChoice = availableProviders.length > 1
+  const selectedProvider = availableProviders.find((p) => p.id === provider) ?? null
+  const payWithCard = provider === "stripe"
+  const cancelScheduled = subscription.cancelAtPeriodEnd || subscription.status === "canceled"
   const minutesLeft = openIntent
     ? Math.max(0, Math.round((Date.parse(openIntent.expiresAt) - now) / 60000))
     : 0
@@ -129,6 +260,12 @@ export default function BillingPanel({ audience }) {
           {error}
         </p>
       )}
+      {notice && (
+        <p role="status" className="flex items-start gap-2 border border-emerald-200 bg-emerald-50 px-4 py-3 text-step--1 text-emerald-900">
+          <Check size={16} weight="bold" className="mt-0.5 shrink-0" aria-hidden="true" />
+          {notice}
+        </p>
+      )}
 
       {/* Current plan */}
       <section className="border border-line p-6">
@@ -137,22 +274,39 @@ export default function BillingPanel({ audience }) {
             <Label>Current plan</Label>
             <p className="display mt-3 text-step-3 text-ink-950">{subscription.planName}</p>
             <p className="mt-2 text-step--1 text-ink-500">
-              {subscription.status === "trialing" && subscription.trialEndsAt
-                ? `Trial ends ${new Date(subscription.trialEndsAt).toLocaleDateString()}`
-                : subscription.currentPeriodEnd
-                  ? `Renews ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
-                  : "Free forever"}
+              {subscription.cancelAtPeriodEnd
+                ? `Cancels ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
+                : subscription.status === "canceled"
+                  ? subscription.currentPeriodEnd
+                    ? `Access ends ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
+                    : "Canceled"
+                  : subscription.status === "trialing" && subscription.trialEndsAt
+                    ? `Trial ends ${new Date(subscription.trialEndsAt).toLocaleDateString()}`
+                    : subscription.currentPeriodEnd
+                      ? `Renews ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`
+                      : "Free forever"}
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <span className={`rounded-full px-3 py-1 text-[0.7rem] uppercase tracking-[0.14em] ${statusTone(subscription.status)}`}>
               {subscription.status}
             </span>
             <span className={`rounded-full px-3 py-1 text-[0.7rem] uppercase tracking-[0.14em] ${live ? "bg-accent-soft text-accent-ink" : "bg-paper-3 text-ink-600"}`}>
               {live ? "premium live" : "basic"}
             </span>
+            {billing.stripe?.configured && billing.stripe?.mode === "test" && (
+              <span className="rounded-full bg-amber-100 px-3 py-1 text-[0.7rem] uppercase tracking-[0.14em] text-amber-800">
+                stripe test
+              </span>
+            )}
           </div>
         </div>
+
+        {subscription.stripeStatus === "past_due" && (
+          <p className="mt-4 border-l-2 border-amber-500 bg-amber-50 px-3 py-2 text-step--1 leading-relaxed text-amber-900">
+            Stripe is retrying the last card payment. Update your card in the billing portal to avoid interruption.
+          </p>
+        )}
 
         <ul className="mt-5 flex flex-wrap gap-x-6 gap-y-2 border-t border-line pt-5">
           {(billing.features?.length ? billing.features : []).map((f) => (
@@ -167,12 +321,73 @@ export default function BillingPanel({ audience }) {
           )}
         </ul>
 
-        {(subscription.status === "active" || subscription.status === "trialing" || subscription.status === "canceled") && (
-          <button onClick={toggleCancel} disabled={busy === "cancel"} className="btn btn-quiet mt-5">
-            {subscription.status === "canceled" ? "Resume subscription" : "Cancel subscription"}
-          </button>
-        )}
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          {(subscription.status === "active" || subscription.status === "trialing" || subscription.status === "canceled") && (
+            <button onClick={toggleCancel} disabled={busy === "cancel"} className="btn btn-quiet">
+              {busy === "cancel" && <CircleNotch size={15} weight="bold" className="animate-spin" aria-hidden="true" />}
+              {cancelScheduled ? "Resume subscription" : "Cancel subscription"}
+            </button>
+          )}
+          {billing.stripe?.portalAvailable && (
+            <button onClick={manageBilling} disabled={busy === "portal"} className="btn btn-ghost">
+              {busy === "portal"
+                ? <CircleNotch size={15} weight="bold" className="animate-spin" aria-hidden="true" />
+                : <ArrowSquareOut size={15} weight="bold" aria-hidden="true" />}
+              Manage card billing
+            </button>
+          )}
+        </div>
       </section>
+
+      {/* Payment method */}
+      {showProviderChoice && (
+        <section className="border border-line p-6">
+          <Label>Payment method</Label>
+          <fieldset className="mt-4">
+            <legend className="sr-only">Payment method</legend>
+            <div className="flex flex-wrap gap-2">
+              {availableProviders.map((p) => {
+                const selected = selectedProvider?.id === p.id
+                return (
+                  <label
+                    key={p.id}
+                    className={`flex cursor-pointer items-center gap-2 border px-4 py-3 text-step--1 transition-colors focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-ink ${
+                      selected
+                        ? "border-ink-950 bg-ink-950 text-paper"
+                        : "border-line bg-paper text-ink-700 hover:border-line-2"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="billing-provider"
+                      value={p.id}
+                      checked={selected}
+                      onChange={() => setProviderChoice(p.id)}
+                      className="sr-only"
+                    />
+                    {p.id === "stripe"
+                      ? <CreditCard size={16} weight="bold" aria-hidden="true" />
+                      : <CurrencyCircleDollar size={16} weight="bold" aria-hidden="true" />}
+                    <span>{p.label}</span>
+                    {p.id === "stripe" && p.mode === "test" && (
+                      <span className={`ml-1 rounded-full px-2 py-0.5 font-mono text-[0.58rem] uppercase tracking-[0.12em] ${
+                        selected ? "bg-paper/20 text-paper" : "bg-amber-100 text-amber-800"
+                      }`}>
+                        test
+                      </span>
+                    )}
+                  </label>
+                )
+              })}
+            </div>
+          </fieldset>
+          <p className="mt-3 max-w-[62ch] text-[0.8rem] leading-relaxed text-ink-500">
+            {payWithCard
+              ? "You'll continue to Stripe's secure checkout. Card details are handled by Stripe and never stored by Fablet."
+              : `Send ${selectedProvider?.asset ?? "USDT"} on the ${selectedProvider?.network ?? "TRX"} network. This page checks the chain and activates automatically.`}
+          </p>
+        </section>
+      )}
 
       {/* Crypto payment in flight */}
       {openIntent && (
@@ -206,6 +421,12 @@ export default function BillingPanel({ audience }) {
                 ? <><CircleNotch size={15} weight="bold" className="animate-spin" /> Checking</>
                 : <><ArrowClockwise size={15} weight="bold" /> I have paid — check now</>}
             </button>
+            <button onClick={cancelWaitingPayment} disabled={busy === "cancel-intent"} className="btn btn-quiet h-10">
+              {busy === "cancel-intent"
+                ? <CircleNotch size={15} weight="bold" className="animate-spin" />
+                : <X size={15} weight="bold" />}
+              Cancel this payment
+            </button>
             <p className="text-[0.78rem] text-ink-500">Reference {openIntent.reference}</p>
           </div>
           {openIntent.statusMessage && (
@@ -217,10 +438,17 @@ export default function BillingPanel({ audience }) {
       {/* Plans */}
       {!openIntent && (
         <section>
-          <Label>Plans</Label>
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <Label>Plans</Label>
+            {selectedProvider && (
+              <span className="font-mono text-[0.66rem] uppercase tracking-[0.14em] text-ink-500">
+                {payWithCard ? "Card · USD" : `Crypto · ${selectedProvider.asset}`}
+              </span>
+            )}
+          </div>
           <div className="mt-5 grid gap-4 sm:grid-cols-2">
             {plans.map((plan) => {
-              const current = plan.id === subscription.planId
+              const current = plan.id === subscription.planId && live
               return (
                 <article
                   key={plan.id}
@@ -231,9 +459,19 @@ export default function BillingPanel({ audience }) {
                     {current && <span className="eyebrow text-accent-ink">current</span>}
                   </div>
                   <p className="display mt-4 text-step-3 tabular text-ink-950">
-                    {plan.amountUsdt === 0 ? "Free" : `${plan.amountUsdt} USDT`}
+                    {plan.amountUsdt === 0
+                      ? "Free"
+                      : payWithCard
+                        ? `$${plan.amountUsdt}`
+                        : `${plan.amountUsdt} USDT`}
                   </p>
-                  <p className="mt-1 text-step--1 text-ink-500">{plan.period}</p>
+                  <p className="mt-1 text-step--1 text-ink-500">
+                    {plan.amountUsdt === 0
+                      ? plan.period
+                      : payWithCard
+                        ? "per month, billed by card"
+                        : plan.period}
+                  </p>
                   <p className="mt-4 text-step--1 leading-relaxed text-ink-600">{plan.summary}</p>
                   <ul className="mt-5 flex-1 space-y-2 border-t border-line pt-5">
                     {plan.features.map((f) => (
@@ -245,12 +483,14 @@ export default function BillingPanel({ audience }) {
                   </ul>
                   <button
                     onClick={() => choosePlan(plan.id)}
-                    disabled={plan.amountUsdt === 0 || current || busy === plan.id}
+                    disabled={plan.amountUsdt === 0 || current || busy === plan.id || !selectedProvider}
                     className={`btn mt-6 w-full ${plan.highlighted ? "btn-accent" : "btn-ghost"}`}
                   >
                     {busy === plan.id ? (
                       <><CircleNotch size={15} weight="bold" className="animate-spin" /> Opening</>
-                    ) : plan.amountUsdt === 0 ? "Included" : current ? "Active" : (
+                    ) : plan.amountUsdt === 0 ? "Included" : current ? "Active" : !selectedProvider ? "Payments unavailable" : payWithCard ? (
+                      <><CreditCard size={15} weight="bold" /> Pay by card</>
+                    ) : (
                       <><CurrencyCircleDollar size={15} weight="bold" /> Pay with crypto</>
                     )}
                   </button>
@@ -264,11 +504,11 @@ export default function BillingPanel({ audience }) {
       {/* Invoices */}
       <section>
         <Label>Invoices</Label>
-        <div className="mt-5 overflow-hidden border border-line">
+        <div className="mt-5 overflow-x-auto border border-line">
           <table className="w-full border-collapse text-left">
             <thead>
               <tr className="border-b border-line bg-paper-2">
-                {["Reference", "Plan", "Amount", "Status", "Created"].map((h) => (
+                {["Reference", "Plan", "Method", "Amount", "Status", "Created"].map((h) => (
                   <th key={h} scope="col" className="px-4 py-3 font-mono text-[0.66rem] uppercase tracking-[0.14em] text-ink-500">
                     {h}
                   </th>
@@ -278,7 +518,7 @@ export default function BillingPanel({ audience }) {
             <tbody>
               {invoices.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-10 text-center text-step--1 text-ink-500">
+                  <td colSpan={6} className="px-4 py-10 text-center text-step--1 text-ink-500">
                     No payments yet.
                   </td>
                 </tr>
@@ -287,7 +527,15 @@ export default function BillingPanel({ audience }) {
                 <tr key={inv.id} className="border-b border-line last:border-0">
                   <td className="px-4 py-3 font-mono text-[0.74rem] text-ink-700">{inv.reference}</td>
                   <td className="px-4 py-3 text-step--1 text-ink-900">{inv.planName}</td>
-                  <td className="px-4 py-3 text-step--1 tabular text-ink-900">{inv.amount} {inv.asset}</td>
+                  <td className="px-4 py-3 text-step--1 text-ink-600">
+                    <span className="inline-flex items-center gap-1.5">
+                      {inv.provider === "stripe"
+                        ? <CreditCard size={13} weight="bold" aria-hidden="true" />
+                        : <CurrencyCircleDollar size={13} weight="bold" aria-hidden="true" />}
+                      {providerName(inv.provider)}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-step--1 tabular text-ink-900">{amountLabel(inv)}</td>
                   <td className="px-4 py-3 text-step--1 text-ink-600">{inv.status}</td>
                   <td className="px-4 py-3 text-step--1 text-ink-500">
                     {new Date(inv.createdAt).toLocaleDateString()}

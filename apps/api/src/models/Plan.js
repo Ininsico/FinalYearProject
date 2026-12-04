@@ -18,6 +18,10 @@ const planSchema = new mongoose.Schema(
       seats: { type: Number, default: 1 },
       features: { type: [String], default: [] },
     },
+    // Stripe product used for card checkout. The price itself is looked up by
+    // its stable `fablet_<planId>` lookup key so an admin price edit creates a
+    // fresh Stripe price without losing the plan association.
+    stripeProductId: { type: String, default: null },
     order: { type: Number, default: 0 },
   },
   { timestamps: true }

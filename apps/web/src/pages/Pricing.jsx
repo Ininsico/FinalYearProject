@@ -60,8 +60,8 @@ export default function Pricing() {
     <>
       <PageHero
         eyebrow="Pricing"
-        title="Pay in USDT. Unlock the swarm."
-        lede="Students start free and upgrade for the agentic orchestration and the AI video agent. Institutions subscribe on a seat-based plan, paid in crypto."
+        title="Pay by card or in USDT. Unlock the swarm."
+        lede="Students start free and upgrade for the agentic orchestration and the AI video agent. Institutions subscribe on a seat-based plan. Pay by card through Stripe or in USDT on TRX."
       />
 
       <Section>
@@ -83,7 +83,7 @@ export default function Pricing() {
           <SectionHeading
             eyebrow="For institutions"
             title="Seat-based plans for a whole organisation."
-            lede="Onboard through the institution module, then pay in USDT to cover every seat."
+            lede="Onboard through the institution module, then pay by card or in USDT to cover every seat."
           />
           <div className="mt-12 grid gap-4 lg:grid-cols-2">
             {institutions.map((plan) => (
@@ -98,8 +98,9 @@ export default function Pricing() {
         </div>
 
         <p className="mt-12 max-w-[70ch] text-step--1 leading-relaxed text-ink-500">
-          All prices are charged in USDT on the TRX network. A deposit is matched against the exact
-          amount within a small tolerance and activates the subscription automatically.
+          Card payments are processed by Stripe in USD at par with the USDT list price. Crypto
+          payments are charged in USDT on the TRX network and matched against the exact amount
+          within a small tolerance. Both activate the subscription automatically.
         </p>
       </Section>
 

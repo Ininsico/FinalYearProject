@@ -20,6 +20,7 @@ export const fetchInstitutions = () => api("/api/admin/institutions")
 export const updateInstitution = (id, patch) =>
   api(`/api/admin/institutions/${id}`, { method: "PATCH", body: JSON.stringify(patch) })
 
+export const fetchStripePayments = () => api("/api/admin/stripe/payments")
 export const fetchSubscriptions = (params) => api(`/api/admin/subscriptions${qs(params)}`)
 export const fetchSubscriptionAnalytics = () => api("/api/admin/subscriptions/analytics")
 export const fetchSubscription = (accountId) =>

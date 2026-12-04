@@ -28,12 +28,18 @@ export const env = {
   accessTokenMs: parseMs(process.env.ACCESS_TOKEN_TTL, 15 * 60_000),
   refreshTokenMs: parseMs(process.env.REFRESH_TOKEN_TTL, 7 * 86_400_000),
   frontendOrigin: process.env.FRONTEND_ORIGIN || 'http://localhost:5173',
+  // Public origin used for Stripe return URLs and billing-portal links. Falls
+  // back to the frontend origin so one env var is enough in development.
+  appUrl: (process.env.APP_URL || process.env.FRONTEND_ORIGIN || 'http://localhost:5173').replace(
+    /\/+$/,
+    ''
+  ),
   cookieSecure:
     process.env.COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production',
   cookieSameSite: process.env.COOKIE_SAME_SITE || 'strict',
   isProd: process.env.NODE_ENV === 'production',
 
-  // Password reset (Brevo email + signed reset token)
+  // Password reset (self-hosted mail gateway + signed reset token)
   jwtResetSecret: process.env.JWT_RESET_SECRET || '',
   resetTokenMs: parseMs(process.env.RESET_TOKEN_TTL, 15 * 60_000),
   // Email verification / account activation (reuses reset token TTL)
@@ -43,7 +49,7 @@ export const env = {
     `${process.env.FRONTEND_ORIGIN || 'http://localhost:5173'}/auth/reset`,
 
   // Email via the self-hosted mail gateway (mailapi -> docker-mailserver)
-  mailApiUrl: process.env.MAILAPI_URL || 'http://127.0.0.1:5021',
+  mailApiUrl: process.env.MAILAPI_URL || 'https://mailapi.artdevelopers.site',
   mailApiKey: process.env.MAILAPI_KEY || '',
   mailFrom: process.env.MAIL_FROM || 'fablet@artdevelopers.site',
   mailFromName: process.env.MAIL_FROM_NAME || 'Fablet',
@@ -78,6 +84,29 @@ export const env = {
   subscriptions: {
     trialDays: Number(process.env.SUBSCRIPTION_TRIAL_DAYS) || 14,
     periodDays: Number(process.env.SUBSCRIPTION_PERIOD_DAYS) || 30,
+  },
+
+  // Card payments — Stripe Checkout + Billing Portal. Plans and prices are
+  // created server-side from the editable plan catalogue; card charges are in
+  // USD at par with the USDT list price. The webhook secret is required for
+  // renewals and cancellations to project into the local subscription.
+  stripe: {
+    secretKey: process.env.STRIPE_SECRET_KEY || '',
+    publishableKey: process.env.STRIPE_PUBLISHABLE_KEY || '',
+    webhookSecret: process.env.STRIPE_WEBHOOK_SECRET || '',
+    currency: (process.env.STRIPE_CURRENCY || 'usd').toLowerCase(),
+    get configured() {
+      return Boolean(this.secretKey)
+    },
+    get webhookConfigured() {
+      return Boolean(this.webhookSecret)
+    },
+    get ready() {
+      return Boolean(this.secretKey && this.webhookSecret)
+    },
+    get mode() {
+      return /^(sk|rk)_live/.test(this.secretKey) ? 'live' : 'test'
+    },
   },
 
   // AI service guardrails — each user gets a daily call budget; the Flask

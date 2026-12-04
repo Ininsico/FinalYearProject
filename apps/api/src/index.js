@@ -10,6 +10,7 @@ import authRouter from './routes/auth.js'
 import ssoRouter from './routes/sso.js'
 import adminRouter from './routes/admin.js'
 import subscriptionsRouter from './routes/subscriptions.js'
+import stripeWebhookRouter from './routes/stripeWebhook.js'
 import institutionsRouter from './routes/institutions.js'
 import premiumRouter from './routes/premium.js'
 import dictionaryRouter from './routes/dictionary.js'
@@ -38,6 +39,10 @@ app.use(
     credentials: true,
   })
 )
+// Stripe signature verification needs the raw request body. This must stay
+// above `cookieParser()` / `express.json()` so no parser touches the payload.
+app.use('/api/subscriptions/stripe/webhook', stripeWebhookRouter)
+
 app.use(cookieParser())
 app.use(express.json({ limit: '10kb' }))
 

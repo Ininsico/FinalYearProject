@@ -21,7 +21,7 @@ const PLANS = [
     name: "Student Pro",
     who: "A single learner, premium",
     price: "9 USDT",
-    period: "a month",
+    period: "a month · $9 by card",
     features: [
       "Everything in Basic",
       "The AI video agent, on every module",
@@ -35,7 +35,7 @@ const PLANS = [
     name: "Institution Starter",
     who: "A department or small institution",
     price: "49 USDT",
-    period: "a month, 10 seats",
+    period: "a month · 10 seats · $49 by card",
     features: [
       "10 member seats",
       "Shared course library",
@@ -50,7 +50,7 @@ const PLANS = [
     name: "Institution Scale",
     who: "A whole institution",
     price: "149 USDT",
-    period: "a month, 50 seats",
+    period: "a month · 50 seats · $149 by card",
     features: [
       "50 member seats",
       "Everything in Starter",
@@ -72,7 +72,7 @@ export default function Plans() {
           <h2 className="display text-[clamp(2rem,4.2vw,3.6rem)] leading-[1.02] tracking-[-0.02em] text-ink-950">
             What it costs.
           </h2>
-          <Micro className="text-ink-500">Paid in USDT on TRX</Micro>
+          <Micro className="text-ink-500">Card or USDT</Micro>
         </div>
 
         <div className="mt-12 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -146,7 +146,8 @@ export default function Plans() {
         </div>
 
         <p className="mt-6 font-mono text-[0.68rem] uppercase tracking-[0.08em] text-ink-500">
-          Courses Fablet publishes are free; courses published by institutions are
+          Card payments are processed by Stripe in USD at par. Crypto is paid in USDT on
+          TRX. Courses Fablet publishes are free; courses published by institutions are
           priced by them. The AI video agent is part of Student Pro and every
           institution plan
         </p>
