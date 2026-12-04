@@ -20,7 +20,14 @@ for candidate in TESSERACT_CANDIDATES:
 
 IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff', '.gif'}
 TEXT_EXTENSIONS = {'.txt', '.md', '.csv'}
-MAX_CHARS = 20000
+DEFAULT_MAX_CHARS = 200000
+
+
+def max_chars():
+    try:
+        return max(1000, int(os.environ.get('AI_MAX_EXTRACT_CHARS', DEFAULT_MAX_CHARS)))
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_CHARS
 
 
 class ExtractError(Exception):
@@ -31,8 +38,58 @@ class ExtractError(Exception):
 
 def _clean(text):
     text = '\n'.join(line.strip() for line in str(text or '').splitlines())
-    text = re.sub(r'\n{3,}', '\n\n', text).strip()
-    return text[:MAX_CHARS]
+    return re.sub(r'\n{3,}', '\n\n', text).strip()
+
+
+def _block(page, char_start, char_end):
+    return {'page': page, 'charStart': char_start, 'charEnd': char_end}
+
+
+def _join_pages(pages):
+    """Join page texts with a blank-line separator, recording each page's
+    character span in the joined string so a chunk can be mapped back to a page."""
+    parts = []
+    blocks = []
+    cursor = 0
+    separator = '\n\n'
+
+    for index, raw in enumerate(pages):
+        text = _clean(raw)
+        if not text:
+            continue
+        if parts:
+            cursor += len(separator)
+        start = cursor
+        parts.append(text)
+        cursor += len(text)
+        blocks.append(_block(index + 1, start, cursor))
+
+    return separator.join(parts), blocks
+
+
+def _slice(text, blocks, limit):
+    """Truncate the text to `limit` characters and clip the page map to match,
+    so every block stays addressable inside the returned string."""
+    if len(text) <= limit:
+        return text, blocks
+
+    clipped = text[:limit]
+    kept = []
+    for block in blocks:
+        if block['charStart'] >= limit:
+            break
+        kept.append(
+            _block(block['page'], block['charStart'], min(block['charEnd'], limit))
+        )
+    return clipped, kept
+
+
+def page_for(blocks, char_index):
+    """The page number containing a character offset, or None when unknown."""
+    for block in blocks:
+        if block['charStart'] <= char_index < block['charEnd']:
+            return block['page']
+    return blocks[-1]['page'] if blocks else None
 
 
 def extract(filename, data):
@@ -47,13 +104,19 @@ def extract(filename, data):
             reader = PdfReader(io.BytesIO(data))
         except Exception:
             raise ExtractError('Could not open that PDF — it may be corrupted')
-        pages = [page.extract_text() or '' for page in reader.pages]
-        text = _clean('\n\n'.join(pages))
+        text, blocks = _join_pages([page.extract_text() or '' for page in reader.pages])
         if not text:
             raise ExtractError(
                 'No selectable text in this PDF (it looks scanned) — upload page images instead'
             )
-        return {'title': title, 'text': text, 'kind': 'pdf', 'pages': len(reader.pages)}
+        text, blocks = _slice(text, blocks, max_chars())
+        return {
+            'title': title,
+            'text': text,
+            'kind': 'pdf',
+            'pages': len(reader.pages),
+            'blocks': blocks,
+        }
 
     if extension in IMAGE_EXTENSIONS:
         try:
@@ -64,7 +127,8 @@ def extract(filename, data):
         text = _clean(pytesseract.image_to_string(image))
         if not text:
             raise ExtractError('No readable text found in the image — try a sharper capture')
-        return {'title': title, 'text': text, 'kind': 'image'}
+        text, blocks = _slice(text, [_block(1, 0, len(text))], max_chars())
+        return {'title': title, 'text': text, 'kind': 'image', 'blocks': blocks}
 
     if extension == '.docx':
         try:
@@ -74,7 +138,8 @@ def extract(filename, data):
         text = _clean('\n'.join(paragraph.text for paragraph in document.paragraphs))
         if not text:
             raise ExtractError('That document appears to be empty')
-        return {'title': title, 'text': text, 'kind': 'docx'}
+        text, blocks = _slice(text, [_block(1, 0, len(text))], max_chars())
+        return {'title': title, 'text': text, 'kind': 'docx', 'blocks': blocks}
 
     if extension in TEXT_EXTENSIONS or extension == '':
         try:
@@ -84,7 +149,8 @@ def extract(filename, data):
         text = _clean(decoded)
         if not text:
             raise ExtractError('That file appears to be empty')
-        return {'title': title, 'text': text, 'kind': 'text'}
+        text, blocks = _slice(text, [_block(1, 0, len(text))], max_chars())
+        return {'title': title, 'text': text, 'kind': 'text', 'blocks': blocks}
 
     raise ExtractError(
         f'Unsupported file type "{extension or "unknown"}" — use PDF, PNG/JPG, DOCX, TXT or MD'

@@ -52,8 +52,13 @@ import { makeCourseStructureHandlers } from '../lib/courseSections.js'
 import { aiConfigured } from '../lib/ai.js'
 import { consumeAiQuota } from '../lib/aiQuota.js'
 import { callAiUpload } from '../lib/aiService.js'
+import adminKnowledgeRouter from './adminKnowledge.js'
 
 const router = Router()
+
+// Knowledge graph (cross-tenant view). Guarded here rather than relying on the
+// parent mount so the router stays valid if it is ever mounted elsewhere.
+router.use('/knowledge', requireAdmin, adminKnowledgeRouter)
 
 const loginSchema = z.object({
   email: z.string().trim().email(),

@@ -19,6 +19,7 @@ import newsRouter from './routes/news.js'
 import { resolveSession } from './lib/session.js'
 import { requireAdmin } from './middleware/admin.js'
 import { startPaymentWatcher } from './lib/paymentWatcher.js'
+import { startKnowledgeWorker } from './lib/knowledge/worker.js'
 import { ensureInstantLogins, demoIdentities } from './lib/instantLogins.js'
 import { ensureDictionarySeed } from './lib/dictionarySeed.js'
 import User from './models/User.js'
@@ -179,6 +180,7 @@ connectDB()
     }
 
     startPaymentWatcher()
+    startKnowledgeWorker()
 
     app.listen(env.port, () => {
       console.log(`[server] Fablet API listening on http://localhost:${env.port}`)

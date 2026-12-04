@@ -10,6 +10,9 @@ from guard import Guard, GuardError  # noqa: E402
 from llm import LLM, LLMError  # noqa: E402
 from rag import RAG  # noqa: E402
 from graph import extract_graph  # noqa: E402
+from graph_source import extract_graph_sourced  # noqa: E402
+from merge import score_pairs  # noqa: E402
+from kb import KbStore  # noqa: E402
 from extract import extract, ExtractError  # noqa: E402
 
 app = Flask(__name__)
@@ -18,6 +21,7 @@ app.config['MAX_CONTENT_LENGTH'] = 21 * 1024 * 1024
 guard = Guard()
 llm = LLM(guard)
 rag = RAG(os.path.join(BASE_DIR, 'data', 'chroma'))
+kb = KbStore(os.path.join(BASE_DIR, 'data', 'chroma'))
 
 SERVICE_KEY = os.environ.get('AI_SERVICE_KEY', '').strip()
 
@@ -279,6 +283,91 @@ def extract_upload():
             return error('OCR engine (Tesseract) is not available on this machine', 503)
         print('[extract] failed:', message, flush=True)
         return error('Could not read that file', 400)
+
+
+# --- Knowledge base pipeline -------------------------------------------------
+# Unlike /index and /graph (which are bound to one course), these routes take an
+# explicit collection name so one institution corpus, the platform corpus and the
+# shared pool all use the same machinery.
+
+
+@app.post('/kb/index')
+def kb_index():
+    try:
+        body = request.get_json(force=True) or {}
+        collection = str(body.get('collection') or '').strip()
+        if not collection:
+            return error('collection is required', 400)
+
+        documents = body.get('documents') or []
+        indexed = kb.upsert(collection, documents)
+        return jsonify({'indexed': indexed, 'vectors': kb.count(collection)})
+    except GuardError as exc:
+        return error(str(exc), exc.status)
+
+
+@app.post('/kb/query')
+def kb_query():
+    try:
+        body = request.get_json(force=True) or {}
+        collection = str(body.get('collection') or '').strip()
+        if not collection:
+            return error('collection is required', 400)
+
+        query_text = str(body.get('query') or '').strip()
+        if not query_text:
+            return error('query is required', 400)
+
+        k = body.get('k', 8)
+        return jsonify({'results': kb.query(collection, query_text, k)})
+    except GuardError as exc:
+        return error(str(exc), exc.status)
+
+
+@app.post('/kb/delete')
+def kb_delete():
+    try:
+        body = request.get_json(force=True) or {}
+        collection = str(body.get('collection') or '').strip()
+        if not collection:
+            return error('collection is required', 400)
+
+        ids = body.get('ids')
+        removed = kb.delete(collection, ids)
+        return jsonify({'deleted': removed, 'vectors': kb.count(collection)})
+    except GuardError as exc:
+        return error(str(exc), exc.status)
+
+
+@app.post('/kb/graph')
+def kb_graph():
+    try:
+        body = request.get_json(force=True) or {}
+        chunks = body.get('chunks') or []
+        if not chunks:
+            return error('chunks are required', 400)
+
+        brief = body.get('brief') or {}
+        graph = extract_graph_sourced(llm, brief, chunks)
+        return jsonify({'knowledgeGraph': graph})
+    except GuardError as exc:
+        return error(str(exc), exc.status)
+    except LLMError as exc:
+        return error(str(exc), exc.status)
+
+
+@app.post('/kb/adjudicate')
+def kb_adjudicate():
+    try:
+        body = request.get_json(force=True) or {}
+        pairs = body.get('pairs') or []
+        if not pairs:
+            return jsonify({'scores': []})
+        return jsonify(score_pairs(llm, pairs))
+    except GuardError as exc:
+        return error(str(exc), exc.status)
+    except LLMError as exc:
+        return error(str(exc), exc.status)
 
 
 if __name__ == '__main__':

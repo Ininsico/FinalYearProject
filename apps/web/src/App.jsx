@@ -55,6 +55,7 @@ import InstAgents from "./pages/institution/Agents"
 import InstProductions from "./pages/institution/Productions"
 import InstBilling from "./pages/institution/Billing"
 import InstSettings from "./pages/institution/Settings"
+import InstKnowledge from "./pages/institution/Knowledge"
 
 // Admin
 import AdminOverview from "./pages/admin/Overview"
@@ -72,6 +73,7 @@ import AdminCourseLesson from "./pages/admin/CourseLesson"
 import AdminPayments from "./pages/admin/Payments"
 import AdminPlans from "./pages/admin/Plans"
 import AdminAudit from "./pages/admin/Audit"
+import AdminKnowledge from "./pages/admin/Knowledge"
 
 function ScrollManager() {
   const { pathname } = useLocation()
@@ -209,6 +211,7 @@ export default function App() {
             element={<InstModuleLesson />}
           />
           <Route path="agents" element={<InstAgents />} />
+          <Route path="knowledge" element={<InstKnowledge />} />
           <Route path="productions" element={<InstProductions />} />
           <Route path="billing" element={<InstBilling />} />
           <Route path="settings" element={<InstSettings />} />
@@ -245,6 +248,7 @@ export default function App() {
           <Route path="payments" element={<Navigate to="/admin/subscriptions/payments" replace />} />
           <Route path="news" element={<AdminNewsletter />} />
           <Route path="audit" element={<AdminAudit />} />
+          <Route path="knowledge" element={<AdminKnowledge />} />
         </Route>
       </Routes>
     </>

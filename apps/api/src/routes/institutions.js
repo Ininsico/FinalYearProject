@@ -28,6 +28,7 @@ import { getSubscription } from '../lib/subscriptions.js'
 import { DEFAULT_INSTITUTION_PLAN } from '../config/plans.js'
 import { planEntitlementsOf } from '../lib/planStore.js'
 import { recordAudit } from '../lib/audit.js'
+import institutionKnowledgeRouter from './institutionKnowledge.js'
 
 const router = Router()
 
@@ -106,6 +107,10 @@ router.post('/register', async (req, res, next) => {
 })
 
 router.use(requireAuth, resolveAccount, attachEntitlements)
+
+// Knowledge-graph ingestion and console. Mounted after the auth chain above so
+// every route below inherits it.
+router.use('/knowledge', institutionKnowledgeRouter)
 
 /** The institution the signed-in user belongs to. */
 router.get('/me', async (req, res, next) => {

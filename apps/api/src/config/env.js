@@ -109,6 +109,20 @@ export const env = {
     },
   },
 
+  // Knowledge-graph ingestion (upload → extract → embed → graph → merge).
+  knowledge: {
+    pollSeconds: Number(process.env.KNOWLEDGE_POLL_SECONDS) || 20,
+    maxUploadMb: Number(process.env.KNOWLEDGE_MAX_UPLOAD_MB) || 25,
+    // A pair scoring at or above this merges with no human in the loop.
+    autoMergeThreshold: Number(process.env.KNOWLEDGE_AUTO_MERGE) || 0.9,
+    // Between this and the auto threshold the pair waits in the review queue.
+    reviewThreshold: Number(process.env.KNOWLEDGE_REVIEW_MERGE) || 0.6,
+    maxChunksPerDoc: Number(process.env.KNOWLEDGE_MAX_CHUNKS) || 400,
+    graphBatchSize: Number(process.env.KNOWLEDGE_GRAPH_BATCH) || 12,
+    // A job left in a working state longer than this is assumed abandoned.
+    staleMinutes: Number(process.env.KNOWLEDGE_STALE_MINUTES) || 10,
+  },
+
   // AI service guardrails — each user gets a daily call budget; the Flask
   // service additionally enforces pacing and daily token budgets.
   ai: {
