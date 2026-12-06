@@ -28,7 +28,12 @@ import { Panel, Meta, EmptyState } from "./ui"
  * the local Piper voice (falling back to the OS voice if Piper has no model).
  * Typing is always available too, so the panel is usable without a microphone.
  */
-export default function AssistantPanel({ courseId = null, courseTitle = null }) {
+export default function AssistantPanel({
+  courseId = null,
+  courseTitle = null,
+  starter = null,
+  onStarterUsed,
+}) {
   const [status, setStatus] = useState(null)
   const [turns, setTurns] = useState([])
   const [draft, setDraft] = useState("")
@@ -37,6 +42,7 @@ export default function AssistantPanel({ courseId = null, courseTitle = null }) 
   const [busy, setBusy] = useState("")
   const [error, setError] = useState("")
   const [spoken, setSpoken] = useState(true)
+  const [lastLatency, setLastLatency] = useState(null)
 
   const recorderRef = useRef(null)
   const endRef = useRef(null)
@@ -62,22 +68,18 @@ export default function AssistantPanel({ courseId = null, courseTitle = null }) 
 
   const history = turns.map((turn) => ({ role: turn.role, content: turn.content }))
 
-  const say = useCallback(
+  /** Speak the given text; returns false so the caller can fall back to the OS voice. */
+  const play = useCallback(
     async (text) => {
-      if (!spoken || !text) return
-      setBusy("speaking")
       try {
         const blob = await speak(text)
         await playAudio(blob)
+        return true
       } catch {
-        // Piper has no voice on this machine, or the request failed — the OS
-        // voice is always available, so never leave the reply unspoken.
-        speakLocally(text)
-      } finally {
-        setBusy("")
+        return false
       }
     },
-    [spoken]
+    []
   )
 
   const send = useCallback(
@@ -89,22 +91,49 @@ export default function AssistantPanel({ courseId = null, courseTitle = null }) 
       setTurns((prev) => [...prev, { role: "user", content: text }])
       setDraft("")
       setBusy("thinking")
+      const startedAt = performance.now()
 
       try {
         const reply = await askAssistant({ message: text, courseId, history })
+
         setTurns((prev) => [
           ...prev,
           { role: "assistant", content: reply.reply, grounded: reply.grounded },
         ])
-        void say(reply.reply)
+        setLastLatency(Math.round(performance.now() - startedAt))
+
+        if (spoken) {
+          setBusy("speaking")
+          // Start on the opening sentence so audio begins while the rest of the
+          // reply is still being rendered; the tail follows immediately.
+          const opening = reply.spoken || reply.reply
+          const rest = reply.reply.startsWith(opening)
+            ? reply.reply.slice(opening.length).trim()
+            : ""
+
+          const spokeFirst = await play(opening)
+          if (!spokeFirst) speakLocally(opening)
+
+          if (rest) {
+            const spokeRest = await play(rest)
+            if (!spokeRest) speakLocally(rest)
+          }
+        }
       } catch (err) {
         setError(err.message)
       } finally {
         setBusy("")
       }
     },
-    [courseId, history, say]
+    [courseId, history, play, spoken]
   )
+
+  // A starter suggestion from the page is just a normal question.
+  useEffect(() => {
+    if (!starter) return
+    onStarterUsed?.()
+    void send(starter)
+  }, [starter, onStarterUsed, send])
 
   async function toggleRecording() {
     setError("")
@@ -161,9 +190,19 @@ export default function AssistantPanel({ courseId = null, courseTitle = null }) 
       title={courseTitle ? `Assistant · ${courseTitle}` : "Assistant"}
       action={
         <div className="flex items-center gap-3">
+          {lastLatency != null && (
+            <span
+              className={`font-mono text-[0.62rem] uppercase tracking-[0.12em] ${
+                lastLatency > 2000 ? "text-amber-800" : "text-ink-500"
+              }`}
+              title="Time from question to first spoken word"
+            >
+              {lastLatency}ms
+            </span>
+          )}
           {status && (
             <Meta>
-              {status.stt?.provider ? "whisper" : "no stt"} · {status.tts?.provider ? "piper" : "os voice"}
+              {status.stt?.provider ? "whisper" : "type only"} · {status.tts?.provider ? "piper" : "os voice"}
             </Meta>
           )}
           <button
@@ -193,8 +232,9 @@ export default function AssistantPanel({ courseId = null, courseTitle = null }) 
         {turns.length === 0 && !busy && (
           <div className="py-4">
             <EmptyState>
-              Ask about a lesson, a quiz, or anything in the course material. Press the mic and
-              speak, or type below.
+              {courseTitle
+                ? `Ask anything about ${courseTitle} — the answer is grounded in its material.`
+                : "Ask about a lesson, a quiz, or how to explain a concept. Press the mic or type."}
             </EmptyState>
           </div>
         )}

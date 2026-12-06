@@ -27,7 +27,7 @@ class LLM:
         self.max_tokens = int(os.environ.get('AI_MAX_TOKENS_PER_CALL', '1200'))
         self.max_prompt_chars = int(os.environ.get('AI_MAX_PROMPT_CHARS', '12000'))
 
-    def chat(self, system, user, temperature=0.4, max_tokens=None):
+    def chat(self, system, user, temperature=0.4, max_tokens=None, pace=True):
         if not self.api_key:
             raise LLMError('GROQ_API_KEY is not configured for the AI service', 503)
 
@@ -35,7 +35,7 @@ class LLM:
         user = str(user)[: self.max_prompt_chars]
 
         try:
-            self.guard.acquire()
+            self.guard.acquire(pace=pace)
         except GuardError:
             raise
 

@@ -36,9 +36,14 @@ class Guard:
             self.requests = 0
             self.tokens = 0
 
-    def acquire(self):
+    def acquire(self, pace=True):
         """Reserve one LLM call, waiting for the pacing interval if needed.
-        Raises GuardError when a daily budget is exhausted."""
+
+        `pace=False` skips the spacing wait while still counting against the daily
+        budgets. The interval exists to stop batch lesson generation from
+        hammering the provider; a live conversation cannot wait three seconds
+        between turns, and a human supplies the spacing naturally.
+        """
         with self.lock:
             self._roll_day()
             if self.requests >= self.daily_request_budget:
@@ -49,10 +54,11 @@ class Guard:
                 raise GuardError(
                     f'Daily AI token budget reached ({self.daily_token_budget}). Try again tomorrow.'
                 )
-            wait = self.last_call + self.min_interval - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
-            self.last_call = time.monotonic()
+            if pace:
+                wait = self.last_call + self.min_interval - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
+                self.last_call = time.monotonic()
             self.requests += 1
             return self.requests
 

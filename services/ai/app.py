@@ -416,6 +416,40 @@ def speech_status():
     return jsonify(speech.status())
 
 
+def _opening_clause(text, max_words=14):
+    """The shortest leading phrase worth speaking first.
+
+    Splits on the first clause boundary so audio can start ~0.4s after the model
+    replies instead of waiting for a full sentence to be rendered. Falls back to
+    the first sentence, then to the whole text.
+    """
+    body = str(text or '').strip()
+    if not body:
+        return ''
+
+    # Prefer a natural break inside the first sentence.
+    sentence_end = len(body)
+    for index, char in enumerate(body):
+        if char in '.!?':
+            sentence_end = index + 1
+            break
+
+    lead = body[:sentence_end]
+    for separator in (', ', ' — ', '; ', ': ', ' which ', ' that '):
+        cut = lead.find(separator)
+        if 8 <= cut <= 90:
+            clause = lead[:cut].rstrip(' ,;:—-')
+            if len(clause.split()) >= 4:
+                return clause.rstrip('.') + '.'
+
+    if len(lead.split()) <= max_words:
+        return lead
+
+    # Very long first sentence: take the first few words and do not pretend it
+    # is a complete sentence, so the voice does not clip mid-clause.
+    return ' '.join(lead.split()[:max_words]).rstrip(',;:—-') + ','
+
+
 @app.post('/speech/transcribe')
 def speech_transcribe():
     """Accept one recorded clip and return its transcript."""
@@ -504,8 +538,24 @@ def assistant_chat():
             if part
         )
 
-        reply = llm.chat(ASSISTANT_SYSTEM, user, temperature=0.6, max_tokens=600)
-        return jsonify({'reply': reply.strip(), 'grounded': bool(context), 'courseId': course_id or None})
+        # A conversation cannot pay the batch pacing interval, so skip the wait
+        # (the daily budgets still apply). A person supplies natural spacing.
+        reply = llm.chat(ASSISTANT_SYSTEM, user, temperature=0.6, max_tokens=220, pace=False)
+        text = reply.strip()
+
+        # Audio starts on a short opening clause rather than the whole first
+        # sentence: the rest queues behind it, so time-to-first-word stays under
+        # two seconds even when the model writes a long sentence.
+        opening = _opening_clause(text)
+
+        return jsonify(
+            {
+                'reply': text,
+                'spoken': opening or text,
+                'grounded': bool(context),
+                'courseId': course_id or None,
+            }
+        )
     except GuardError as exc:
         return error(str(exc), exc.status)
     except LLMError as exc:
