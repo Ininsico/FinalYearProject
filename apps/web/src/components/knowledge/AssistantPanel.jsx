@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   Microphone,
-  MicrophoneSlash,
   CircleNotch,
   PaperPlaneRight,
   SpeakerHigh,
   SpeakerSlash,
   Trash,
   Warning,
+  Stop,
+  CheckCircle,
+  Waveform,
+  Brain,
 } from "@phosphor-icons/react"
 import {
   askAssistant,
@@ -19,6 +22,14 @@ import {
   transcribe,
 } from "../../lib/voice"
 import { Panel, Meta, EmptyState } from "./ui"
+
+/** The stages of one turn, in order. `busy` holds one of these values. */
+const STAGES = ["transcribing", "thinking", "speaking"]
+const STAGE_LABEL = {
+  transcribing: "listening back",
+  thinking: "thinking",
+  speaking: "speaking",
+}
 
 /**
  * The instructor assistant.
@@ -46,6 +57,10 @@ export default function AssistantPanel({
 
   const recorderRef = useRef(null)
   const endRef = useRef(null)
+  // Guards against a second turn starting while one is in flight — the starter
+  // effect and a fast double-click both used to slip through.
+  const inFlightRef = useRef(false)
+  const lastQuestionRef = useRef({ text: "", at: 0 })
 
   useEffect(() => {
     fetchAssistantStatus()
@@ -87,6 +102,22 @@ export default function AssistantPanel({
       const text = String(message ?? "").trim()
       if (!text) return
 
+      // One turn at a time. Without this the starter effect and the form could
+      // both fire, and a double-click sent the same question twice.
+      if (inFlightRef.current) return
+
+      const now = Date.now()
+      if (lastQuestionRef.current.text === text && now - lastQuestionRef.current.at < 1500) {
+        return
+      }
+
+      inFlightRef.current = true
+      lastQuestionRef.current = { text, at: now }
+
+      // Snapshot the conversation before appending, so the model sees the turns
+      // that preceded this question and not this question twice.
+      const priorHistory = turns.map((turn) => ({ role: turn.role, content: turn.content }))
+
       setError("")
       setTurns((prev) => [...prev, { role: "user", content: text }])
       setDraft("")
@@ -94,7 +125,7 @@ export default function AssistantPanel({
       const startedAt = performance.now()
 
       try {
-        const reply = await askAssistant({ message: text, courseId, history })
+        const reply = await askAssistant({ message: text, courseId, history: priorHistory })
 
         setTurns((prev) => [
           ...prev,
@@ -104,7 +135,7 @@ export default function AssistantPanel({
 
         if (spoken) {
           setBusy("speaking")
-          // Start on the opening sentence so audio begins while the rest of the
+          // Start on the opening clause so audio begins while the rest of the
           // reply is still being rendered; the tail follows immediately.
           const opening = reply.spoken || reply.reply
           const rest = reply.reply.startsWith(opening)
@@ -122,15 +153,19 @@ export default function AssistantPanel({
       } catch (err) {
         setError(err.message)
       } finally {
+        inFlightRef.current = false
         setBusy("")
       }
     },
-    [courseId, history, play, spoken]
+    [courseId, play, spoken, turns]
   )
 
-  // A starter suggestion from the page is just a normal question.
+  // A starter suggestion from the page is just a normal question. The consumed
+  // prompt is cleared first so a re-render cannot fire it a second time.
+  const consumedStarter = useRef(null)
   useEffect(() => {
-    if (!starter) return
+    if (!starter || consumedStarter.current === starter) return
+    consumedStarter.current = starter
     onStarterUsed?.()
     void send(starter)
   }, [starter, onStarterUsed, send])
@@ -174,12 +209,16 @@ export default function AssistantPanel({
     try {
       const result = await transcribe(blob)
       const text = String(result.text ?? "").trim()
-      if (text) await send(text)
-      else setError("I did not catch that — try again.")
+      if (!text) {
+        setError("I did not catch that — try again.")
+        return
+      }
+      // `send` owns the busy state from here; do not clear it after it returns.
+      await send(text)
     } catch (err) {
       setError(err.message)
     } finally {
-      setBusy("")
+      setBusy((current) => (current === "transcribing" ? "" : current))
     }
   }
 
@@ -262,27 +301,35 @@ export default function AssistantPanel({
             </li>
           ))}
         </ul>
-
-        {busy === "thinking" && (
-          <p className="mt-4 flex items-center gap-2 text-step--1 text-ink-500">
-            <CircleNotch size={15} weight="bold" className="animate-spin" aria-hidden="true" />
-            Thinking
-          </p>
-        )}
-        {busy === "transcribing" && (
-          <p className="mt-4 flex items-center gap-2 text-step--1 text-ink-500">
-            <CircleNotch size={15} weight="bold" className="animate-spin" aria-hidden="true" />
-            Listening back
-          </p>
-        )}
-        {busy === "speaking" && (
-          <p className="mt-4 flex items-center gap-2 text-step--1 text-ink-500">
-            <SpeakerHigh size={15} weight="bold" aria-hidden="true" />
-            Speaking
-          </p>
-        )}
         <div ref={endRef} />
       </div>
+
+      {busy && (
+        <div className="flex flex-wrap items-center gap-3 border-t border-line bg-paper-2 px-5 py-2.5">
+          {STAGES.map((stage, index) => {
+            const currentIndex = STAGES.indexOf(busy)
+            const done = index < currentIndex
+            const active = index === currentIndex
+            return (
+              <span
+                key={stage}
+                className={`flex items-center gap-1.5 font-mono text-[0.6rem] uppercase tracking-[0.12em] ${
+                  active ? "text-ink-950" : done ? "text-accent-ink" : "text-ink-400"
+                }`}
+              >
+                {done ? (
+                  <CheckCircle size={12} weight="fill" aria-hidden="true" />
+                ) : active ? (
+                  <CircleNotch size={12} weight="bold" className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />
+                )}
+                {STAGE_LABEL[stage]}
+              </span>
+            )
+          })}
+        </div>
+      )}
 
       {error && (
         <p role="alert" className="flex items-start gap-2 border-t border-red-200 bg-red-50 px-5 py-3 text-step--1 text-red-700">
@@ -301,7 +348,7 @@ export default function AssistantPanel({
         <button
           type="button"
           onClick={toggleRecording}
-          disabled={!micReady || Boolean(busy)}
+          disabled={!micReady || (Boolean(busy) && busy !== "speaking")}
           className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors ${
             recording
               ? "bg-accent text-paper"
@@ -309,11 +356,11 @@ export default function AssistantPanel({
           } disabled:opacity-40`}
           aria-label={recording ? "Stop recording" : "Record a question"}
           aria-pressed={recording}
-          title={micReady ? "Press and speak" : "Speech recognition is not configured"}
+          title={micReady ? "Press to speak, or stop when you are done" : "Speech recognition is not configured"}
         >
           {recording ? (
             <>
-              <MicrophoneSlash size={17} weight="bold" aria-hidden="true" />
+              <Stop size={15} weight="fill" aria-hidden="true" />
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 rounded-full border-2 border-accent-ink"

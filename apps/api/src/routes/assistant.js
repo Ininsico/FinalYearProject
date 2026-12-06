@@ -112,7 +112,9 @@ router.post('/transcribe', requireInstructor, (req, res) => {
 
 const chatSchema = z.object({
   message: z.string().trim().min(1).max(2000),
-  courseId: z.string().trim().max(64).optional(),
+  // `null` is what the client sends when "General knowledge" is selected, so the
+  // field must be nullish, not merely optional — optional permits only undefined.
+  courseId: z.string().trim().max(64).nullish(),
   history: z
     .array(
       z.object({
@@ -121,13 +123,18 @@ const chatSchema = z.object({
       })
     )
     .max(20)
-    .optional(),
+    .nullish(),
 })
 
 /** Text → assistant reply. Counts against the daily quota. */
 router.post('/chat', requireInstructor, async (req, res) => {
   const parsed = chatSchema.safeParse(req.body ?? {})
-  if (!parsed.success) return res.status(400).json({ error: 'Ask a question first' })
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: parsed.error.issues[0]?.message ?? 'Ask a question first',
+      field: parsed.error.issues[0]?.path?.join('.'),
+    })
+  }
 
   try {
     if (!(await intercept(req, res))) return
@@ -136,7 +143,7 @@ router.post('/chat', requireInstructor, async (req, res) => {
       '/assistant/chat',
       {
         message: parsed.data.message,
-        courseId: parsed.data.courseId,
+        courseId: parsed.data.courseId || '',
         history: parsed.data.history ?? [],
       },
       90000

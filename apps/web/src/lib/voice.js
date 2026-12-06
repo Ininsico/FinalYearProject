@@ -60,9 +60,9 @@ export function createRecorder(options = {}) {
     // RMS below this counts as silence. ~0.02 matches conversational speech in
     // a quiet room; raise it for noisy rooms.
     silenceThreshold = 0.02,
-    silenceMs = 900,
-    minSpeechMs = 350,
-    maxMs = 25000,
+    silenceMs = 800,
+    minSpeechMs = 400,
+    maxMs = 20000,
     onLevel,
     onSpeechEnd,
   } = options
@@ -157,9 +157,12 @@ export function createRecorder(options = {}) {
       const quietFor = now - lastVoiceAt
       const totalFor = now - startedAt
 
-      // Stop on a natural pause, on the hard ceiling, or immediately if the
-      // speaker never actually said anything.
-      const paused = spokeFor >= minSpeechMs && quietFor >= silenceMs
+      // Auto-stop only once the speaker has actually said something and then
+      // paused. The previous condition could fire on a clip that never crossed
+      // the speech gate at all, which sent pure room tone to Whisper.
+      const heardSpeech = spokeFor >= minSpeechMs && speechStartedAt > 0
+      const paused = heardSpeech && quietFor >= silenceMs
+
       if (paused || totalFor >= maxMs) {
         void stop()
       }

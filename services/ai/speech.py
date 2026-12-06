@@ -32,6 +32,137 @@ class SpeechError(Exception):
         self.status = status
 
 
+# Whisper invents fluent text when given silence, breathing, keyboard noise or a
+# fan. These are the phrases it reliably produces for English audio, and they are
+# never a real question in a classroom.
+HALLUCINATIONS = (
+    'thank you for watching',
+    'thanks for watching',
+    'subtitles by',
+    'subscribe to',
+    'please subscribe',
+    'amara.org',
+    'transcription by',
+    'video by',
+    'copyright',
+    'see you next time',
+    'bye bye',
+    '♪',
+    'you',
+    'the end',
+)
+
+# Scripts that are impossible in English speech. A run of these means Whisper
+# guessed a language rather than heard one.
+NON_LATIN = (
+    'þ', 'ð', 'æ', 'ö', 'å', 'ø', 'ß', 'ñ', 'ç', 'ł', 'ż', 'ř',
+)
+
+ALLOWED_LANGUAGES = {'en', 'english', 'hi', 'hindi', 'ur', 'urdu', None}
+
+
+def _normalise(text):
+    """Lowercase, drop punctuation, collapse whitespace.
+
+    Punctuation must go: Whisper emits "Thank you for watching." and
+    "Thanks for watching!", and a raw prefix compare misses both.
+    """
+    cleaned = ''.join(
+        char if (char.isalnum() or char.isspace()) else ' ' for char in str(text or '').lower()
+    )
+    return ' '.join(cleaned.split())
+
+
+def _looks_like_other_language(text):
+    """Reject text that is clearly not the language the user is speaking.
+
+    Whisper echoes the prompt/audio language it *thinks* it heard; when it is
+    wrong it emits fluent gibberish in that language.
+    """
+    lowered = _normalise(text)
+    if not lowered:
+        return True
+
+    letters = [char for char in lowered if char.isalpha()]
+    if not letters:
+        return True
+
+    foreign = sum(1 for char in letters if char in NON_LATIN)
+    if foreign / len(letters) > 0.08:
+        return True
+
+    # Non-Latin alphabets (Cyrillic, CJK, Arabic beyond Urdu) are not expected.
+    non_ascii = sum(1 for char in letters if ord(char) > 0x024F)
+    return non_ascii / len(letters) > 0.30
+
+
+def validate_transcript(body, text, language=None):
+    """Decide whether a transcript is worth sending to the model.
+
+    Returns `{ ok, reason }`. The checks are ordered cheapest-first, and each one
+    corresponds to a real failure mode seen in practice:
+
+    - no speech probability: Whisper itself believes the clip is not speech
+    - log probability: the decode was uncertain
+    - compression ratio: the output is looped/repetitive
+    - language: the model answered in a language nobody was speaking
+    - known phrases: the stock hallucinations
+    - shape: too short, or pure punctuation
+    """
+    segments = body.get('segments') or []
+    cleaned = _normalise(text)
+
+    # Whisper's own confidence signals, when present.
+    if segments:
+        probs = [s.get('no_speech_prob') for s in segments if s.get('no_speech_prob') is not None]
+        if probs and (sum(probs) / len(probs)) > 0.55:
+            return {'ok': False, 'reason': 'That sounded like background noise — say it again.'}
+
+        logprobs = [s.get('avg_logprob') for s in segments if s.get('avg_logprob') is not None]
+        if logprobs and (sum(logprobs) / len(logprobs)) < -1.0:
+            return {'ok': False, 'reason': 'I could not make that out — try again, a little closer to the mic.'}
+
+        ratios = [s.get('compression_ratio') for s in segments if s.get('compression_ratio') is not None]
+        if ratios and max(ratios) > 2.4:
+            return {'ok': False, 'reason': 'I could not make that out — try again.'}
+
+    if not cleaned or len(cleaned) < 2:
+        return {'ok': False, 'reason': 'I did not catch that — try again.'}
+
+    # Only letters and digits count; "…" or "♪" is not a question.
+    if not any(char.isalnum() for char in cleaned):
+        return {'ok': False, 'reason': 'I did not catch that — try again.'}
+
+    if _looks_like_other_language(cleaned):
+        return {
+            'ok': False,
+            'reason': 'That does not sound like a question I can read — speak clearly and try again.',
+        }
+
+    detected = str(body.get('language') or language or '').strip().lower()
+    if detected and detected not in ALLOWED_LANGUAGES and len(cleaned.split()) > 3:
+        return {
+            'ok': False,
+            'reason': f'I heard {detected}, which I do not answer in. Speak English and try again.',
+        }
+
+    # Stock hallucinations. Both sides are normalised, so punctuation and case
+    # cannot smuggle "Thank you for watching." past the check.
+    for phrase in HALLUCINATIONS:
+        needle = _normalise(phrase)
+        if not needle:
+            continue
+        if cleaned == needle or cleaned.startswith(f'{needle} ') or cleaned.endswith(f' {needle}'):
+            return {'ok': False, 'reason': 'That was noise, not a question — try again.'}
+
+    # A single repeated token is almost always a decode failure.
+    words = cleaned.split()
+    if len(words) >= 3 and len(set(words)) == 1:
+        return {'ok': False, 'reason': 'I did not catch that — try again.'}
+
+    return {'ok': True, 'reason': None}
+
+
 def whisper_model():
     return os.environ.get('WHISPER_MODEL', WHISPER_DEFAULT)
 
@@ -100,7 +231,8 @@ def transcribe(data, filename='speech.webm', mimetype=None, language=None):
                     'language': body.get('language') or language or None,
                     'duration': body.get('duration'),
                     'model': model,
-                    # Groq reports how long it actually listened; useful for the UI.
+                    # Kept for validate_transcript, stripped before the response.
+                    'raw': body,
                     'segments': [
                         {
                             'start': segment.get('start'),

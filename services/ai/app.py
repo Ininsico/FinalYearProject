@@ -452,7 +452,12 @@ def _opening_clause(text, max_words=14):
 
 @app.post('/speech/transcribe')
 def speech_transcribe():
-    """Accept one recorded clip and return its transcript."""
+    """Accept one recorded clip and return its transcript.
+
+    A transcript is validated here, before it can reach the chat model: Whisper
+    invents fluent text for noise, and sending that on as a question produces a
+    confident answer to something nobody asked.
+    """
     file = request.files.get('audio') or request.files.get('file')
     if not file or not file.filename:
         return error('Attach a recording in the "audio" field', 400)
@@ -465,8 +470,20 @@ def speech_transcribe():
             mimetype=file.mimetype,
             language=request.form.get('language') or None,
         )
+
         if not result['text']:
             return error('I did not catch that — try again', 422)
+
+        verdict = speech.validate_transcript(
+            result.get('raw') or {},
+            result['text'],
+            result.get('language'),
+        )
+        if not verdict['ok']:
+            return error(verdict['reason'] or 'I did not catch that — try again', 422)
+
+        # Never hand the raw provider body onward; the caller only needs the text.
+        result.pop('raw', None)
         return jsonify(result)
     except speech.SpeechError as exc:
         return error(str(exc), exc.status)
