@@ -6,3 +6,6 @@ pypdf>=5
 pytesseract>=0.3
 pillow>=10
 python-docx>=1.1
+# Voice assistant: Whisper runs through Groq, Piper synthesizes locally as ONNX.
+piper-tts>=1.2
+onnxruntime>=1.17

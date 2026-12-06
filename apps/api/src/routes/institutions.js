@@ -29,6 +29,7 @@ import { DEFAULT_INSTITUTION_PLAN } from '../config/plans.js'
 import { planEntitlementsOf } from '../lib/planStore.js'
 import { recordAudit } from '../lib/audit.js'
 import institutionKnowledgeRouter from './institutionKnowledge.js'
+import assistantRouter from './assistant.js'
 
 const router = Router()
 
@@ -111,6 +112,9 @@ router.use(requireAuth, resolveAccount, attachEntitlements)
 // Knowledge-graph ingestion and console. Mounted after the auth chain above so
 // every route below inherits it.
 router.use('/knowledge', institutionKnowledgeRouter)
+
+// Voice assistant: Whisper for listening, Groq for answering, Piper for speaking.
+router.use('/assistant', assistantRouter)
 
 /** The institution the signed-in user belongs to. */
 router.get('/me', async (req, res, next) => {

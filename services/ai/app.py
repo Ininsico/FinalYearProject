@@ -14,6 +14,7 @@ from graph_source import extract_graph_sourced  # noqa: E402
 from merge import score_pairs  # noqa: E402
 from kb import KbStore  # noqa: E402
 from extract import extract, ExtractError  # noqa: E402
+import speech  # noqa: E402
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 21 * 1024 * 1024
@@ -364,6 +365,120 @@ def kb_adjudicate():
         if not pairs:
             return jsonify({'scores': []})
         return jsonify(score_pairs(llm, pairs))
+    except GuardError as exc:
+        return error(str(exc), exc.status)
+    except LLMError as exc:
+        return error(str(exc), exc.status)
+
+
+# --- Voice assistant ---------------------------------------------------------
+# Whisper listens, Groq answers, Piper speaks. The browser only records; every
+# model call happens here so the client never needs an API key.
+
+ASSISTANT_SYSTEM = (
+    'You are Fablet, a teaching assistant inside an instructor console. '
+    'Answer in plain conversational speech: two to four short sentences, no markdown, '
+    'no lists, no headings, no code blocks. If the question is about the course '
+    'material you are given, ground the answer in it. If you do not know, say so '
+    'briefly rather than guessing.'
+)
+
+
+@app.get('/speech/status')
+def speech_status():
+    return jsonify(speech.status())
+
+
+@app.post('/speech/transcribe')
+def speech_transcribe():
+    """Accept one recorded clip and return its transcript."""
+    file = request.files.get('audio') or request.files.get('file')
+    if not file or not file.filename:
+        return error('Attach a recording in the "audio" field', 400)
+
+    data = file.read()
+    try:
+        result = speech.transcribe(
+            data,
+            filename=file.filename,
+            mimetype=file.mimetype,
+            language=request.form.get('language') or None,
+        )
+        if not result['text']:
+            return error('I did not catch that — try again', 422)
+        return jsonify(result)
+    except speech.SpeechError as exc:
+        return error(str(exc), exc.status)
+    except Exception as exc:  # noqa: BLE001
+        print('[speech] transcribe failed:', str(exc), flush=True)
+        return error('Could not transcribe that recording', 502)
+
+
+@app.post('/speech/synthesize')
+def speech_synthesize():
+    """Render assistant text to speech with the local Piper voice."""
+    body = request.get_json(force=True) or {}
+    text = str(body.get('text') or '').strip()
+    try:
+        audio = speech.synthesize(text, voice=body.get('voice'))
+    except speech.SpeechError as exc:
+        return error(str(exc), exc.status)
+    except Exception as exc:  # noqa: BLE001
+        print('[speech] synthesize failed:', str(exc), flush=True)
+        return error('Could not synthesize speech', 502)
+
+    response = app.response_class(audio, mimetype='audio/wav')
+    response.headers['Content-Length'] = str(len(audio))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.post('/assistant/chat')
+def assistant_chat():
+    """One conversational turn: history in, spoken-friendly reply out.
+
+    `courseId` (optional) grounds the answer in that course's material via the
+    same RAG store the lesson generator uses, so the assistant cannot contradict
+    the course it is helping with.
+    """
+    try:
+        body = request.get_json(force=True) or {}
+        message = str(body.get('message') or '').strip()
+        if not message:
+            return error('Ask something first', 400)
+
+        history = body.get('history') or []
+        course_id = str(body.get('courseId') or '').strip()
+
+        context = ''
+        if course_id:
+            try:
+                chunks = rag.retrieve(course_id, message)
+                context = rag.context(chunks, 4000)
+            except Exception as exc:  # noqa: BLE001
+                print('[assistant] retrieval failed:', str(exc), flush=True)
+
+        # Keep the window tight: spoken turns are short and the guard is shared.
+        turns = []
+        for entry in history[-8:]:
+            role = 'assistant' if entry.get('role') == 'assistant' else 'user'
+            content = str(entry.get('content') or '').strip()[:1500]
+            if content:
+                turns.append(f'{role.title()}: {content}')
+
+        user = '\n\n'.join(
+            part
+            for part in [
+                f'Course material:\n{context}' if context else '',
+                '\n'.join(turns) if turns else '',
+                f'Instructor asks: {message}',
+                'Answer out loud in two to four sentences.',
+            ]
+            if part
+        )
+
+        reply = llm.chat(ASSISTANT_SYSTEM, user, temperature=0.6, max_tokens=600)
+        return jsonify({'reply': reply.strip(), 'grounded': bool(context), 'courseId': course_id or None})
     except GuardError as exc:
         return error(str(exc), exc.status)
     except LLMError as exc:

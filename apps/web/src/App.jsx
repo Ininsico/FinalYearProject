@@ -56,6 +56,7 @@ import InstProductions from "./pages/institution/Productions"
 import InstBilling from "./pages/institution/Billing"
 import InstSettings from "./pages/institution/Settings"
 import InstKnowledge from "./pages/institution/Knowledge"
+import InstAssistant from "./pages/institution/Assistant"
 
 // Admin
 import AdminOverview from "./pages/admin/Overview"
@@ -212,6 +213,7 @@ export default function App() {
           />
           <Route path="agents" element={<InstAgents />} />
           <Route path="knowledge" element={<InstKnowledge />} />
+          <Route path="assistant" element={<InstAssistant />} />
           <Route path="productions" element={<InstProductions />} />
           <Route path="billing" element={<InstBilling />} />
           <Route path="settings" element={<InstSettings />} />
