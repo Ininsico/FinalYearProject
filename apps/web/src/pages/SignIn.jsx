@@ -101,7 +101,7 @@ export default function SignIn() {
   const demos = demo?.enabled ? demo.identities : []
 
   return (
-    <AuthSplit formSide="right" watermark="fablet" backdrop="/signin.svg">
+    <AuthSplit formSide="right" watermark="fablet" art="/auth-lines.svg">
       {demos.length > 0 && (
         <div className="relative flex justify-end" ref={demoRef}>
           <button

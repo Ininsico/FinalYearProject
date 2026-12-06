@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 870" preserveAspectRatio="xMidYMid slice" width="940" height="870">
+  <defs>
+    <linearGradient id="ln" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="0.3" stop-color="#fff" stop-opacity="1"/>
+      <stop offset="0.75" stop-color="#E4E5FF" stop-opacity="1"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="silk" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0.08"/>
+    </linearGradient>
+    <filter id="blur"><feGaussianBlur stdDeviation="40"/></filter>
+  </defs>
+  <style>
+    .drift { animation: drift 18s ease-in-out infinite alternate; transform-origin: 470px 350px; }
+    @keyframes drift { from { transform: translateY(-10px) scale(1) } to { transform: translateY(14px) scale(1.03) } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important } }
+  </style>
+  <path d="M-40 230 C 250 40, 600 650, 980 300 L 980 420 C 600 760, 250 380, -40 320Z" fill="url(#silk)" filter="url(#blur)"/>
+  <g class="drift" fill="none" stroke-linecap="round">
+    <path d="M-40 170.0 C 250 40.0, 600 720.0, 980 230.0" stroke="url(#ln)" stroke-opacity="0.12" stroke-width="1.1"/>
+    <path d="M-40 174.3 C 250 52.3, 600 707.7, 980 236.0" stroke="url(#ln)" stroke-opacity="0.15" stroke-width="1.1"/>
+    <path d="M-40 178.6 C 250 64.6, 600 695.4, 980 242.0" stroke="url(#ln)" stroke-opacity="0.18" stroke-width="1.1"/>
+    <path d="M-40 182.9 C 250 76.9, 600 683.1, 980 248.0" stroke="url(#ln)" stroke-opacity="0.21" stroke-width="1.1"/>
+    <path d="M-40 187.1 C 250 89.1, 600 670.9, 980 254.0" stroke="url(#ln)" stroke-opacity="0.23" stroke-width="1.1"/>
+    <path d="M-40 191.4 C 250 101.4, 600 658.6, 980 260.0" stroke="url(#ln)" stroke-opacity="0.26" stroke-width="1.1"/>
+    <path d="M-40 195.7 C 250 113.7, 600 646.3, 980 266.0" stroke="url(#ln)" stroke-opacity="0.29" stroke-width="1.1"/>
+    <path d="M-40 200.0 C 250 126.0, 600 634.0, 980 272.0" stroke="url(#ln)" stroke-opacity="0.32" stroke-width="1.1"/>
+    <path d="M-40 204.3 C 250 138.3, 600 621.7, 980 278.0" stroke="url(#ln)" stroke-opacity="0.35" stroke-width="1.1"/>
+    <path d="M-40 208.6 C 250 150.6, 600 609.4, 980 284.0" stroke="url(#ln)" stroke-opacity="0.38" stroke-width="1.1"/>
+    <path d="M-40 212.9 C 250 162.9, 600 597.1, 980 290.0" stroke="url(#ln)" stroke-opacity="0.41" stroke-width="1.1"/>
+    <path d="M-40 217.1 C 250 175.1, 600 584.9, 980 296.0" stroke="url(#ln)" stroke-opacity="0.43" stroke-width="1.1"/>
+    <path d="M-40 221.4 C 250 187.4, 600 572.6, 980 302.0" stroke="url(#ln)" stroke-opacity="0.46" stroke-width="1.1"/>
+    <path d="M-40 225.7 C 250 199.7, 600 560.3, 980 308.0" stroke="url(#ln)" stroke-opacity="0.49" stroke-width="1.1"/>
+    <path d="M-40 230.0 C 250 212.0, 600 548.0, 980 314.0" stroke="url(#ln)" stroke-opacity="0.52" stroke-width="1.1"/>
+    <path d="M-40 234.3 C 250 224.3, 600 535.7, 980 320.0" stroke="url(#ln)" stroke-opacity="0.55" stroke-width="1.1"/>
+    <path d="M-40 238.6 C 250 236.6, 600 523.4, 980 326.0" stroke="url(#ln)" stroke-opacity="0.58" stroke-width="1.1"/>
+    <path d="M-40 242.9 C 250 248.9, 600 511.1, 980 332.0" stroke="url(#ln)" stroke-opacity="0.61" stroke-width="1.1"/>
+    <path d="M-40 247.1 C 250 261.1, 600 498.9, 980 338.0" stroke="url(#ln)" stroke-opacity="0.61" stroke-width="1.1"/>
+    <path d="M-40 251.4 C 250 273.4, 600 486.6, 980 344.0" stroke="url(#ln)" stroke-opacity="0.58" stroke-width="1.1"/>
+    <path d="M-40 255.7 C 250 285.7, 600 474.3, 980 350.0" stroke="url(#ln)" stroke-opacity="0.55" stroke-width="1.1"/>
+    <path d="M-40 260.0 C 250 298.0, 600 462.0, 980 356.0" stroke="url(#ln)" stroke-opacity="0.52" stroke-width="1.1"/>
+    <path d="M-40 264.3 C 250 310.3, 600 449.7, 980 362.0" stroke="url(#ln)" stroke-opacity="0.49" stroke-width="1.1"/>
+    <path d="M-40 268.6 C 250 322.6, 600 437.4, 980 368.0" stroke="url(#ln)" stroke-opacity="0.46" stroke-width="1.1"/>
+    <path d="M-40 272.9 C 250 334.9, 600 425.1, 980 374.0" stroke="url(#ln)" stroke-opacity="0.43" stroke-width="1.1"/>
+    <path d="M-40 277.1 C 250 347.1, 600 412.9, 980 380.0" stroke="url(#ln)" stroke-opacity="0.41" stroke-width="1.1"/>
+    <path d="M-40 281.4 C 250 359.4, 600 400.6, 980 386.0" stroke="url(#ln)" stroke-opacity="0.38" stroke-width="1.1"/>
+    <path d="M-40 285.7 C 250 371.7, 600 388.3, 980 392.0" stroke="url(#ln)" stroke-opacity="0.35" stroke-width="1.1"/>
+    <path d="M-40 290.0 C 250 384.0, 600 376.0, 980 398.0" stroke="url(#ln)" stroke-opacity="0.32" stroke-width="1.1"/>
+    <path d="M-40 294.3 C 250 396.3, 600 363.7, 980 404.0" stroke="url(#ln)" stroke-opacity="0.29" stroke-width="1.1"/>
+    <path d="M-40 298.6 C 250 408.6, 600 351.4, 980 410.0" stroke="url(#ln)" stroke-opacity="0.26" stroke-width="1.1"/>
+    <path d="M-40 302.9 C 250 420.9, 600 339.1, 980 416.0" stroke="url(#ln)" stroke-opacity="0.23" stroke-width="1.1"/>
+    <path d="M-40 307.1 C 250 433.1, 600 326.9, 980 422.0" stroke="url(#ln)" stroke-opacity="0.21" stroke-width="1.1"/>
+    <path d="M-40 311.4 C 250 445.4, 600 314.6, 980 428.0" stroke="url(#ln)" stroke-opacity="0.18" stroke-width="1.1"/>
+    <path d="M-40 315.7 C 250 457.7, 600 302.3, 980 434.0" stroke="url(#ln)" stroke-opacity="0.15" stroke-width="1.1"/>
+    <path d="M-40 320.0 C 250 470.0, 600 290.0, 980 440.0" stroke="url(#ln)" stroke-opacity="0.12" stroke-width="1.1"/>
+  </g>
+  <g stroke="#fff" stroke-opacity="0.55" stroke-width="1.2" stroke-linecap="round">
+    <path d="M70 520v18M61 529h18"/>
+    <path d="M870 120v18M861 129h18"/>
+  </g>
+</svg>

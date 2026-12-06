@@ -4,8 +4,8 @@ Piper voices are ~60 MB ONNX files, fetched once and then used entirely offline.
 Run this after installing requirements, or let the assistant fall back to the
 browser's own voice if you skip it.
 
-    python -m voice_setup                 # default voice
-    python -m voice_setup en_US-amy-medium en_GB-alba-medium
+    python voices/download.py                 # default voice
+    python voices/download.py en_US-amy-medium en_GB-alba-medium
 """
 
 import os
@@ -16,10 +16,15 @@ DEFAULT_VOICES = ['en_US-amy-medium']
 
 
 def voices_dir():
+    """Where `speech.py` looks for models: PIPER_VOICES_DIR, else data/piper.
+
+    This file lives in services/ai/voices/, so the shared model directory is one
+    level up — the same path `speech.py` resolves to.
+    """
     configured = os.environ.get('PIPER_VOICES_DIR')
     if configured:
         return Path(configured)
-    return Path(__file__).resolve().parent / 'data' / 'piper'
+    return Path(__file__).resolve().parent.parent / 'data' / 'piper'
 
 
 def main(argv):

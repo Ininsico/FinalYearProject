@@ -9,7 +9,7 @@ import { Cross } from "./home/ui"
  * mirrors the pages — sign in carries the form on the right, sign up and
  * institution registration on the left.
  */
-export default function AuthSplit({ formSide = "right", watermark, backdrop, children }) {
+export default function AuthSplit({ formSide = "right", watermark, backdrop, art, children }) {
   const panelOnLeft = formSide === "right"
 
   return (
@@ -34,6 +34,21 @@ export default function AuthSplit({ formSide = "right", watermark, backdrop, chi
           }`}
         >
           <div className="grid-backdrop pointer-events-none absolute inset-0" aria-hidden="true" />
+
+          {/* Silk curve art. Rendered as a layer on the accent panel, not behind
+              the page, so it inherits the periwinkle wash instead of sitting on
+              the paper side. The SVG carries its own drift animation and its own
+              reduced-motion guard. */}
+          {art && (
+            <img
+              src={art}
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-90 mix-blend-screen"
+            />
+          )}
+
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0"

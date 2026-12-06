@@ -180,7 +180,7 @@ PYCHK
 
   # Download the Piper voice once. ~60 MB; skipped when already present.
   if "$AI/.venv/bin/python" -c "import piper" 2>/dev/null; then
-    "$AI/.venv/bin/python" "$AI/voice_setup.py" || echo "WARNING: voice download failed (browser voice fallback active)"
+    "$AI/.venv/bin/python" "$AI/voices/download.py" || echo "WARNING: voice download failed (browser voice fallback active)"
   fi
 
   systemctl restart fablet-ai || true

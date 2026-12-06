@@ -305,7 +305,7 @@ def load_voice(name=None):
         if not os.path.exists(model_path):
             raise SpeechError(
                 f'The Piper voice "{key}" is not downloaded. Run '
-                f'`python -m piper.download_voices {key} --data-dir {voices_dir()}`',
+                f'`python voices/download.py {key}` from services/ai.',
                 503,
             )
 
