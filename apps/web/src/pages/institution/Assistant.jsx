@@ -19,7 +19,11 @@ export default function InstitutionAssistant() {
   useEffect(() => {
     fetchInstitutionModules({ page: 1, limit: 50 })
       .then((data) => setModules(data.modules ?? []))
-      .catch((err) => setError(err.message))
+      .catch(() =>
+        // The course list only scopes grounding. If it fails, the assistant
+        // still works against general knowledge, so never block the page.
+        setModules([])
+      )
   }, [])
 
   const selected = modules?.find((course) => course.id === courseId)

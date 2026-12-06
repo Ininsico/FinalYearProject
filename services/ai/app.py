@@ -14,7 +14,34 @@ from graph_source import extract_graph_sourced  # noqa: E402
 from merge import score_pairs  # noqa: E402
 from kb import KbStore  # noqa: E402
 from extract import extract, ExtractError  # noqa: E402
-import speech  # noqa: E402
+
+# Speech is optional: piper-tts may not be installed yet, and Groq may be
+# unconfigured. Import lazily so a missing voice model never stops the service,
+# which would take the whole course pipeline down with it.
+try:  # noqa: SIM105
+    import speech  # noqa: E402
+except Exception as _speech_error:  # noqa: BLE001
+    print(f'[speech] disabled: {_speech_error}', flush=True)
+
+    class _SpeechStub:
+        class SpeechError(Exception):
+            def __init__(self, message, status=503):
+                super().__init__(message)
+                self.status = status
+
+        @staticmethod
+        def status():
+            return {'stt': {'configured': False}, 'tts': {'configured': False}, 'error': str(_speech_error)}
+
+        @staticmethod
+        def transcribe(*_args, **_kwargs):
+            raise _SpeechStub.SpeechError('Speech recognition is not available on this server', 503)
+
+        @staticmethod
+        def synthesize(*_args, **_kwargs):
+            raise _SpeechStub.SpeechError('Text-to-speech is not available on this server', 503)
+
+    speech = _SpeechStub
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 21 * 1024 * 1024

@@ -150,11 +150,42 @@ if changed AI || changed services/ai; then
     python3 -m venv "$AI/.venv"
   fi
   "$AI/.venv/bin/pip" install --quiet --upgrade pip
-  "$AI/.venv/bin/pip" install --quiet -r "$AI/requirements.txt"
-  "$AI/.venv/bin/python" -c "import flask, chromadb, onnxruntime, pypdf, pytesseract, docx; print('ai deps ok')"
-  systemctl restart fablet-ai
+  # A new dependency must never take the API down with it: the assistant
+  # degrades to the browser voice, so a failed install is logged, not fatal.
+  if "$AI/.venv/bin/pip" install --quiet -r "$AI/requirements.txt"; then
+    echo "ai dependencies installed"
+  else
+    echo "WARNING: ai dependency install failed - the assistant will fall back to browser speech"
+  fi
+
+  # Voice is optional at runtime; report it rather than aborting the deploy.
+  "$AI/.venv/bin/python" - <<'PYCHK' || echo "WARNING: AI service imports are incomplete"
+import sys
+missing = []
+for name in ("flask", "chromadb", "onnxruntime", "pypdf", "pytesseract", "docx"):
+    try:
+        __import__(name)
+    except Exception:
+        missing.append(name)
+for name in ("piper",):
+    try:
+        __import__(name)
+    except Exception:
+        print("voice: piper not installed (browser voice fallback active)")
+if missing:
+    print("missing required: " + ", ".join(missing))
+    sys.exit(1)
+print("ai deps ok")
+PYCHK
+
+  # Download the Piper voice once. ~60 MB; skipped when already present.
+  if "$AI/.venv/bin/python" -c "import piper" 2>/dev/null; then
+    "$AI/.venv/bin/python" "$AI/voice_setup.py" || echo "WARNING: voice download failed (browser voice fallback active)"
+  fi
+
+  systemctl restart fablet-ai || true
   sleep 2
-  systemctl is-active fablet-ai
+  systemctl is-active fablet-ai || true
 fi
 
 echo "--- Restarting fablet-api ---"

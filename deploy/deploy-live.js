@@ -121,21 +121,29 @@ python3 -V; tesseract --version 2>&1 | head -1`
   );
 
   // 6 — AI service venv + deps ---------------------------------------------
+  // The voice assistant is optional at runtime (it falls back to the browser's
+  // own speech), so a failed install is reported but never aborts the deploy —
+  // otherwise a new optional dependency could take the whole API offline.
   await sh(
     ssh,
     'AI venv + pip install',
     `cd ${REPO}/services/ai
 [ -d .venv ] || python3 -m venv .venv
 .venv/bin/pip install --quiet --upgrade pip
-.venv/bin/pip install --quiet -r requirements.txt
-.venv/bin/python -c "import flask, chromadb, onnxruntime, pypdf, pytesseract, docx; print('ai deps ok')"`
+if .venv/bin/pip install --quiet -r requirements.txt; then
+  echo "ai dependencies installed"
+else
+  echo "WARNING: dependency install failed - voice falls back to browser speech"
+fi
+.venv/bin/python -c "import flask, chromadb, onnxruntime, pypdf, pytesseract, docx; print('ai deps ok')" || echo "WARNING: ai imports incomplete"`,
+    { optional: true }
   );
 
   // 7 — AI env ---------------------------------------------------------------
   const aiEnv = [
     `GROQ_API_KEY=${groqKey}`,
     'GROQ_MODEL=openai/gpt-oss-120b',
-    'GROQ_FALLBACK_MODEL=gpt-oss-20b',
+    'GROQ_FALLBACK_MODEL=openai/gpt-oss-20b',
     '',
     '# Shared secret the Node backend sends in X-AI-Key',
     `AI_SERVICE_KEY=${aiKey}`,

@@ -44,7 +44,16 @@ export default function AssistantPanel({ courseId = null, courseTitle = null }) 
   useEffect(() => {
     fetchAssistantStatus()
       .then(setStatus)
-      .catch((err) => setError(err.message))
+      .catch(() =>
+        // The status probe is advisory. If it fails the panel still works:
+        // typing always functions, and playback falls back to the OS voice.
+        setStatus({
+          enabled: true,
+          stt: { configured: false, provider: null },
+          tts: { configured: false, provider: null },
+          aiService: "unreachable",
+        })
+      )
   }, [])
 
   useEffect(() => {

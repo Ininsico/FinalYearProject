@@ -12,6 +12,9 @@ import { recordAudit } from '../lib/audit.js'
  * The browser records audio and plays it back; this router is the only thing
  * that talks to Whisper / Groq / Piper. That keeps the AI key server-side and
  * lets every turn be counted against the institution's daily quota.
+ *
+ * Every route here degrades instead of failing: if the AI service is down the
+ * status route still answers, and the client falls back to the browser voice.
  */
 const router = Router()
 
@@ -22,21 +25,14 @@ const audioUpload = multer({
   limits: { fileSize: MAX_AUDIO_BYTES },
 })
 
-/** Both instructors and students may talk to the assistant. */
-function requireVoiceAccess(req, res, next) {
-  if (!req.account || !['user', 'institution'].includes(req.account.type)) {
-    return res.status(403).json({ error: 'The assistant is not available for this account' })
-  }
-  next()
-}
+const AI_BASE = (process.env.AI_SERVICE_URL || 'http://127.0.0.1:8001').replace(/\/+$/, '')
+const AI_KEY = process.env.AI_SERVICE_KEY || ''
 
-/** Only an instructor can spend the feature; students get a read-only status. */
+/** Only an institution account holds the assistant. */
 function requireInstructor(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'Not authenticated' })
   if (req.account?.type !== 'institution') {
     return res.status(403).json({ error: 'The voice assistant is an instructor tool' })
-  }
-  if (!['owner', 'admin', 'member'].includes(req.user?.institutionRole)) {
-    return res.status(403).json({ error: 'You do not belong to an institution' })
   }
   next()
 }
@@ -57,17 +53,38 @@ async function intercept(req, res) {
   return true
 }
 
-/** What the UI needs to decide whether to show the mic at all. */
-router.get('/status', requireVoiceAccess, async (req, res) => {
+/**
+ * What the UI needs to decide whether to show the mic at all.
+ *
+ * Reads the Flask status route directly, because the shared `callAi` helper only
+ * speaks POST and `/speech/status` is a GET. A failure here is never fatal: the
+ * panel still opens with typing enabled and the browser voice for playback.
+ */
+router.get('/status', requireInstructor, async (req, res) => {
+  const fallback = {
+    enabled: true,
+    stt: { configured: false, provider: null },
+    tts: { configured: false, provider: null },
+    aiService: 'unreachable',
+  }
+
   try {
-    const data = await callAi('/speech/status', {}, 15000).catch(() => null)
-    res.json({
-      enabled: req.account.type === 'institution',
-      stt: data?.stt ?? { configured: false, provider: null },
-      tts: data?.tts ?? { configured: false, provider: null },
+    const response = await fetch(`${AI_BASE}/speech/status`, {
+      headers: { ...(AI_KEY ? { 'X-AI-Key': AI_KEY } : {}) },
+      signal: AbortSignal.timeout(8000),
     })
-  } catch (error) {
-    res.status(error?.status || 502).json({ error: error.message })
+
+    if (!response.ok) return res.json(fallback)
+
+    const data = await response.json().catch(() => null)
+    return res.json({
+      enabled: true,
+      stt: data?.stt ?? fallback.stt,
+      tts: data?.tts ?? fallback.tts,
+      aiService: 'ok',
+    })
+  } catch {
+    return res.json(fallback)
   }
 })
 
@@ -84,9 +101,11 @@ router.post('/transcribe', requireInstructor, (req, res) => {
         req.file.originalname || 'speech.webm',
         req.file.mimetype
       )
-      res.json(result)
+      return res.json(result)
     } catch (error) {
-      res.status(error?.status || 502).json({ error: error.message })
+      return res
+        .status(error?.status || 502)
+        .json({ error: error?.message || 'Could not transcribe that recording' })
     }
   })
 })
@@ -110,9 +129,9 @@ router.post('/chat', requireInstructor, async (req, res) => {
   const parsed = chatSchema.safeParse(req.body ?? {})
   if (!parsed.success) return res.status(400).json({ error: 'Ask a question first' })
 
-  if (!(await intercept(req, res))) return
-
   try {
+    if (!(await intercept(req, res))) return
+
     const reply = await callAi(
       '/assistant/chat',
       {
@@ -123,6 +142,10 @@ router.post('/chat', requireInstructor, async (req, res) => {
       90000
     )
 
+    if (!reply?.reply) {
+      return res.status(502).json({ error: 'The assistant did not answer — try again' })
+    }
+
     await recordAudit({
       actor: { id: String(req.user._id), email: req.user.email },
       action: 'assistant.turn',
@@ -131,43 +154,46 @@ router.post('/chat', requireInstructor, async (req, res) => {
       after: { grounded: reply.grounded, courseId: reply.courseId ?? null },
     })
 
-    res.json(reply)
+    return res.json(reply)
   } catch (error) {
-    res.status(error?.status || 502).json({ error: error.message })
+    return res
+      .status(error?.status || 502)
+      .json({ error: error?.message || 'The assistant could not answer' })
   }
 })
 
-/** Text → WAV audio. Local Piper synthesis, so no model budget is spent. */
+/** Text → WAV audio from the local Piper voice. Spends no model budget. */
 router.post('/speak', requireInstructor, async (req, res) => {
   const text = String(req.body?.text ?? '').trim()
   if (!text) return res.status(400).json({ error: 'There is nothing to speak' })
 
   try {
-    const response = await fetch(
-      `${(process.env.AI_SERVICE_URL || 'http://127.0.0.1:8001').replace(/\/+$/, '')}/speech/synthesize`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(process.env.AI_SERVICE_KEY ? { 'X-AI-Key': process.env.AI_SERVICE_KEY } : {}),
-        },
-        body: JSON.stringify({ text, voice: req.body?.voice }),
-        signal: AbortSignal.timeout(60000),
-      }
-    )
+    const response = await fetch(`${AI_BASE}/speech/synthesize`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(AI_KEY ? { 'X-AI-Key': AI_KEY } : {}),
+      },
+      body: JSON.stringify({ text: text.slice(0, 1200), voice: req.body?.voice }),
+      signal: AbortSignal.timeout(60000),
+    })
 
     if (!response.ok) {
       const detail = await response.json().catch(() => ({}))
-      return res.status(response.status).json({ error: detail.error || 'Could not synthesize speech' })
+      return res
+        .status(response.status)
+        .json({ error: detail.error || 'Could not synthesize speech', fallback: 'browser' })
     }
 
     const buffer = Buffer.from(await response.arrayBuffer())
     res.setHeader('Content-Type', 'audio/wav')
     res.setHeader('Content-Length', String(buffer.length))
     res.setHeader('Cache-Control', 'no-store')
-    res.send(buffer)
-  } catch (error) {
-    res.status(502).json({ error: error.message || 'Could not synthesize speech' })
+    return res.send(buffer)
+  } catch {
+    // A missing Piper voice is not an error the user should see — the client
+    // switches to the browser voice on this response.
+    return res.status(503).json({ error: 'Text-to-speech is unavailable', fallback: 'browser' })
   }
 })
 
