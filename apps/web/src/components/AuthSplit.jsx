@@ -1,3 +1,22 @@
+/**
+ * @file The split-screen frame shared by sign-in, sign-up and institution signup.
+ *
+ * A sticky, full-height accent panel on one side and a scrolling form column on
+ * the other, with the panel mirrored by `formSide` so consecutive screens do not
+ * all lean the same way.
+ *
+ * @remarks
+ * The accent side is decorative and carries three optional layers: a `watermark`
+ * word, a blurred `backdrop` image, and an `art` overlay SVG. Every one is
+ * optional, so a new auth screen only has to supply the form.
+ *
+ * `formSide="right"` is the default. `pages/SignUp.jsx` and
+ * `pages/InstitutionRegister.jsx` pass `"left"`, which is why the two halves swap
+ * between the student and institution journeys.
+ *
+ * `components/AuthShell.jsx` is the simpler, centred alternative used by the
+ * single-card screens — reset, forgot password and email verification.
+ */
 import { Link } from "react-router-dom"
 import { ArrowLeft } from "@phosphor-icons/react"
 import Wordmark from "./Wordmark"

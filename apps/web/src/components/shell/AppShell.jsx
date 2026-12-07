@@ -1,10 +1,33 @@
+/**
+ * @file The console shell — one layout for all three dashboards.
+ *
+ * Renders a collapsible sidebar, a mobile drawer, the signed-in user's footer, and
+ * an `<Outlet/>` for whichever page is active.
+ *
+ * @remarks
+ * There is exactly one shell, and the three consoles differ only in their `nav`
+ * array:
+ *
+ * - `DashboardShell` — `/dashboard/*`
+ * - `InstitutionShell` — `/institution/*`
+ * - `AdminShell` — `/admin/*`
+ *
+ * That is deliberate: the consoles should feel like one product, and three
+ * near-identical sidebars would drift apart within a month.
+ *
+ * **The collapsed state is persisted in `localStorage["fablet.sidebar"]`** and
+ * read during the first render, so a user who prefers the narrow rail keeps it
+ * across visits without a flash of the wide layout.
+ *
+ * The user footer is the only place in the consoles that signs out, which keeps
+ * the action in one place rather than in every page header.
+ */
 import { useState } from "react"
 import { NavLink, Outlet, useNavigate } from "react-router-dom"
 import { List, SidebarSimple, SignOut, X } from "@phosphor-icons/react"
 import Wordmark from "../Wordmark"
 import { useAuth } from "../../lib/auth"
 
-/** Sidebar shell shared by the student, institution and admin areas. */
 export default function AppShell({ nav, footerNote = null }) {
   const { user, signOut } = useAuth()
   const navigate = useNavigate()

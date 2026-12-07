@@ -1,3 +1,15 @@
+/**
+ * @file The centred, single-card frame for simple auth screens.
+ *
+ * Used by the three screens that are one form and one outcome: forgot password,
+ * reset password and email verification. It renders a `Wordmark` that links home,
+ * a title, a subtitle, the form, and an optional footer slot.
+ *
+ * @remarks
+ * `AuthSplit.jsx` is the alternative, used by sign-in and sign-up where the
+ * marketing panel is worth the space. This frame is for the flows a user reaches
+ * from an email, where decoration would be noise.
+ */
 import { Link } from "react-router-dom"
 import Wordmark from "./Wordmark"
 

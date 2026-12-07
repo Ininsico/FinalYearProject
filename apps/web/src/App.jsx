@@ -1,3 +1,37 @@
+/**
+ * @file The route map, and the three layout shells that wrap it.
+ *
+ * Every URL the product serves is declared here. Read this file to answer "which
+ * component renders /institution/modules/:courseId" without opening any other.
+ *
+ * @remarks
+ * The tree has five groups, and the guard on each one is the whole access model:
+ *
+ * | Group | Guard | Behaviour |
+ * | --- | --- | --- |
+ * | Marketing | `MarketingLayout` redirects any signed-in user to their console | Public only |
+ * | Split-screen auth | `GuestRoute` | Signed-in users bounce to their role home |
+ * | Public auth | `GuestRoute`, except `/auth/verify` | |
+ * | `/dashboard` | `RequireRole roles={["student"]}` | |
+ * | `/institution` | `RequireRole roles={["institution"]}` | |
+ * | `/admin` | `RequireRole roles={["admin"]}` | |
+ *
+ * **`/auth/verify` is deliberately unguarded.** A signed-out user must be able to
+ * activate an account; that is the state they are in.
+ *
+ * **Role mismatches redirect, they do not error.** `RequireRole` sends a student
+ * who types `/admin` back to `/dashboard`, so a wrong URL never produces a dead
+ * end.
+ *
+ * **Retired student routes redirect rather than 404.** `productions`, `agents`,
+ * `warehouse` and `dictionary` are kept as `<Navigate>` entries because generation
+ * belongs to the institution side and the catalogue moved to `/dashboard/courses`;
+ * bookmarks and old emails still resolve.
+ *
+ * `ScrollManager` exists because GSAP's `ScrollTrigger` caches positions: a route
+ * change, a late webfont or a finished load all move them, so it scrolls to the
+ * top and refreshes on each.
+ */
 import { useEffect } from "react"
 import { Routes, Route, Outlet, useLocation, Navigate } from "react-router-dom"
 import Navbar from "./components/Navbar"
