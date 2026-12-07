@@ -4,7 +4,7 @@ import { requireAuth } from '../middleware/auth.js'
 import { resolveAccount } from '../middleware/account.js'
 import { attachEntitlements } from '../middleware/entitlements.js'
 import { env } from '../config/env.js'
-import { planById, plansForAudience } from '../lib/planStore.js'
+import { audienceForAccountType, planById, planSoldToAccount, plansForAudience } from '../lib/planStore.js'
 import { depositAddress } from '../lib/binance.js'
 import {
   createIntent,
@@ -103,7 +103,7 @@ router.get('/', async (req, res) => {
   res.json({
     account: { type: req.account.type, id: req.account.id },
     ...entitlements,
-    plans: plansForAudience(req.account.type),
+    plans: plansForAudience(audienceForAccountType(req.account.type)),
     providers: [
       {
         id: 'stripe',
@@ -149,8 +149,10 @@ router.post('/checkout', async (req, res, next) => {
 
     const plan = planById(parsed.data.planId)
     if (!plan) return res.status(400).json({ error: 'Choose a valid plan' })
-    if (plan.audience !== req.account.type) {
-      return res.status(400).json({ error: `That plan is for ${plan.audience} accounts` })
+    if (!planSoldToAccount(plan, req.account.type)) {
+      return res.status(400).json({
+        error: `That plan is for ${plan.audience} accounts`,
+      })
     }
     if (plan.amountUsdt <= 0) {
       return res.status(400).json({ error: 'That plan is free — nothing to pay' })
