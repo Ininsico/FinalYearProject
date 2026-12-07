@@ -1,3 +1,27 @@
+/**
+ * @file Demo identities behind the one-click sign-in buttons.
+ *
+ * Three real accounts — one student, one institution owner, one admin — so the
+ * three consoles can be compared side by side without anyone signing up. They are
+ * real rows with real roles; nothing about the dashboards is faked.
+ *
+ * @remarks
+ * **Off unless `INSTANT_LOGIN=true`.** `ensureInstantLogins` returns `null` and
+ * `demoIdentities()` returns `[]` unless explicitly enabled, so a production
+ * deployment cannot expose a known password by forgetting a flag.
+ *
+ * **The password is rewritten on every boot.** An existing demo row has its hash
+ * replaced with `INSTANT_DEMO_PASSWORD`, so the buttons can never fail against a
+ * stale hash after the environment variable changes.
+ *
+ * `demoIdentities` returns the password to the browser on purpose — the sign-in
+ * page offers it as a one-click fill. That is only acceptable because this
+ * endpoint answers with an empty list when the feature is off.
+ *
+ * The institution account owns "Instant Demo Institute", created once and reused;
+ * that tenant is also what `dictionarySeed.js` hangs half the starter catalogue
+ * off.
+ */
 import { env } from '../config/env.js'
 import User, { hashPassword } from '../models/User.js'
 import Institution from '../models/Institution.js'
@@ -5,13 +29,6 @@ import { getSubscription } from './subscriptions.js'
 import { DEFAULT_INSTITUTION_PLAN } from '../config/plans.js'
 import { planEntitlementsOf } from './planStore.js'
 
-/**
- * The demo identities behind the instant-login buttons — one per role, so the
- * three dashboards can be seen side by side without signing up.
- *
- * Off unless INSTANT_LOGIN=true. These accounts are real rows with real roles;
- * nothing about the dashboards is faked.
- */
 const INSTITUTION_NAME = 'Instant Demo Institute'
 
 export const INSTANT_IDENTITIES = [

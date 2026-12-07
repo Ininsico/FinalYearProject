@@ -1,3 +1,22 @@
+/**
+ * @file Starter catalogue, so a fresh install has something to browse.
+ *
+ * @remarks
+ * **Idempotent per title.** Each course is an upsert keyed on `title` with
+ * `$setOnInsert`, so two boots overlapping cannot duplicate the catalogue and a
+ * course an operator has since edited is never reset.
+ *
+ * **Ownership alternates.** Even-indexed courses belong to the demo institute and
+ * odd-indexed ones belong to the platform, which gives the dictionary both shelves
+ * populated without a second demo tenant.
+ *
+ * `starterCurriculum` derives a two-section, four-lesson shape from the course's
+ * own topics. It is deliberately generic: this exists to make the product
+ * demonstrable, not to be good course design.
+ *
+ * Returns the number seeded, or `null` when there was nothing to do — `index.js`
+ * only logs when something happened.
+ */
 import Course from '../models/Course.js'
 import Institution from '../models/Institution.js'
 

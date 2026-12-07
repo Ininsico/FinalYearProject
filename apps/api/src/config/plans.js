@@ -1,5 +1,21 @@
 /**
- * Plan catalogue — the single source of truth for prices and entitlements.
+ * @file The static plan catalogue — the seed for the editable one.
+ *
+ * @remarks
+ * These are **defaults, not the live catalogue.** `lib/planStore.js` seeds the
+ * `plans` collection from this file once (insert-only) and thereafter reads the
+ * database, so an admin price edit is not overwritten by a deploy. Editing a
+ * price here affects a fresh install, not production.
+ *
+ * Two vocabularies live here and must not be confused:
+ *
+ * - `FEATURES` — the machine-checked capabilities (`orchestration`, `video`).
+ *   Only these gate access, via `requireFeature`.
+ * - `features` on a plan — marketing bullets shown on the pricing card.
+ *
+ * `CREDITED_STATUSES` is Binance's deposit status set meaning the funds actually
+ * landed. `PAYMENT_WINDOW_MINUTES` is how long a crypto intent stays open; both
+ * are consumed by `lib/payments.js`.
  *
  * Premium (agentic orchestration and the video-generation agent) is unlocked by a
  * paid plan. Both individual students and institutions can subscribe; the only

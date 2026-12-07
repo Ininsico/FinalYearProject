@@ -1,3 +1,30 @@
+/**
+ * @file JWT signing and verification, and the token hashing used for revocation.
+ *
+ * @remarks
+ * **Two secrets, four token families.** Access and refresh tokens use separate
+ * secrets so a leaked access secret cannot mint a refresh token. Reset and
+ * verification tokens use a third family and **fall back to the reset secret** when
+ * `JWT_VERIFY_SECRET` is unset, so a deployment that only configured one still
+ * works.
+ *
+ * | Token | Secret | Default TTL | Carries |
+ * | --- | --- | --- | --- |
+ * | access | `JWT_ACCESS_SECRET` | 15m | `sub`, `role` |
+ * | refresh | `JWT_REFRESH_SECRET` | 7d | `sub` |
+ * | reset | `JWT_RESET_SECRET` | 15m | `sub` |
+ * | verify | `JWT_VERIFY_SECRET` | 15m | `sub` |
+ *
+ * **Only access tokens carry a role.** The refresh token is deliberately
+ * role-free so a demotion takes effect on the next rotation, and nothing is
+ * trusted from it beyond "this user had a session".
+ *
+ * **`hashToken` is sha256, not bcrypt.** These are high-entropy JWTs, not
+ * passwords: there is nothing to slow down, and the hash is only compared for
+ * membership in the stored set. Bcrypt is reserved for passwords (cost 12).
+ *
+ * TTLs are expressed in seconds from the millisecond values in `config/env.js`.
+ */
 import jwt from 'jsonwebtoken'
 import crypto from 'crypto'
 import { env } from '../config/env.js'

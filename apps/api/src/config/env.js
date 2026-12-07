@@ -1,3 +1,29 @@
+/**
+ * @file Environment parsing — the only place `process.env` is read.
+ *
+ * @remarks
+ * Three required values are checked at import time and **throw** if missing:
+ * `MONGODB_URI`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`. Failing at boot is
+ * better than starting a server that will 500 on every login.
+ *
+ * Everything else has a sane default so a fresh clone runs with only those three.
+ * Integrations that need real credentials expose their own readiness flag rather
+ * than throwing, because the product works without them:
+ *
+ * | Group | Ready when |
+ * | --- | --- |
+ * | `stripe` | `secretKey` set; `ready` additionally requires the webhook secret |
+ * | `binance` | both key and secret set |
+ * | `cloudinary` | cloud name, key and secret set |
+ * | `sso` | client id, secret and redirect URI set |
+ * | `instantLogin` | explicitly enabled, never on by accident |
+ *
+ * `parseMs` accepts `15m` / `7d` style durations and falls back silently on
+ * anything unparseable, so a typo in a TTL cannot produce `NaN` expiry.
+ *
+ * `appUrl` strips trailing slashes because it is concatenated into Stripe return
+ * URLs. There is no trailing-slash-tolerant URL builder downstream.
+ */
 import dotenv from 'dotenv'
 
 dotenv.config()

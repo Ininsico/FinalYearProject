@@ -1,3 +1,39 @@
+/**
+ * @file Application entry point and the route map.
+ *
+ * Read this file first when you need to know what the API serves and in which
+ * order the middleware runs. Everything here is ordering-sensitive.
+ *
+ * @remarks
+ * **Mount order is load-bearing:**
+ *
+ * 1. `trust proxy` — so rate limiting and secure cookies see the real client
+ *    through nginx rather than `127.0.0.1`.
+ * 2. `helmet`, then CORS against `FRONTEND_ORIGIN` with credentials.
+ * 3. **The Stripe webhook, before any body parser.** Signature verification hashes
+ *    the exact bytes Stripe sent, so `express.json()` must never touch it.
+ * 4. `cookieParser`, then `express.json` with a 10 kB cap.
+ * 5. **SSO, before the credential limiter** — the hand-off is a GET and the
+ *    exchange is authenticated by a secret plus a single-use code.
+ * 6. The auth limiter, which skips GET so session restore cannot lock the app out.
+ *
+ * **Reads are never rate limited** on `/api/auth` or `/api/admin`; only mutations
+ * count. The console queries on every page, and a throttle that can lock an
+ * operator out of their own dashboard is worse than the abuse it prevents.
+ *
+ * **`GET /api/auth/me` and `GET /api/auth/demo-identities` live here, not in
+ * `routes/auth.js`**, because the former needs `resolveSession` (silent refresh)
+ * and the latter must answer before any session exists.
+ *
+ * **Startup is ordered too:** connect to Mongo, then seed the plan store, the
+ * demo identities and the starter dictionary, then start the payment watcher and
+ * the knowledge worker, then listen. Each seed is individually wrapped, so a
+ * failed seed logs and the server still starts — an empty catalogue is a worse
+ * outcome than a crash only if someone can see it, and this way they can.
+ *
+ * **The catch-all error handler never leaks internals.** A duplicate key becomes
+ * `409`; everything else becomes a generic `500` with the detail in the log.
+ */
 import express from 'express'
 import helmet from 'helmet'
 import cors from 'cors'

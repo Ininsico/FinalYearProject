@@ -1,10 +1,28 @@
+/**
+ * @file Transactional email through the self-hosted mail gateway.
+ *
+ * No third-party provider: `sendEmail` posts to `MAILAPI_URL` (a nodemailer
+ * bridge in front of docker-mailserver) with an `X-API-Key`, and the templates
+ * here are the only emails the product sends.
+ *
+ * @remarks
+ * **`buildResetEmail` and `buildVerificationEmail` return `{subject, html}`**
+ * rather than sending anything, so the caller owns the URL and the failure
+ * handling. A route that cannot send email still creates the account or the token,
+ * and logs instead of failing — the user can resend.
+ *
+ * The templates are plain inline-styled HTML with no external assets, because
+ * Gmail strips a `<style>` block and a broken logo in a password reset email is
+ * worse than no logo.
+ *
+ * A missing `MAILAPI_URL` or `MAILAPI_KEY` throws rather than silently dropping
+ * the message; callers catch and log, so "email did not go out" is visible.
+ *
+ * `text` and `replyTo` are optional; the contact form uses both, the automated
+ * mails use neither.
+ */
 import { env } from '../config/env.js'
 
-/**
- * Send a transactional email through the self-hosted mail gateway
- * (mailapi.artdevelopers.site -> docker-mailserver). No third-party provider.
- * Uses the global fetch (Node 18+), so no extra dependency is required.
- */
 export async function sendEmail({ to, subject, html, text, replyTo }) {
   if (!env.mailApiUrl || !env.mailApiKey) {
     throw new Error('Mail gateway is not configured (MAILAPI_URL / MAILAPI_KEY)')
