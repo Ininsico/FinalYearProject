@@ -1,34 +1,51 @@
 import { env } from '../config/env.js'
 import User, { hashPassword } from '../models/User.js'
 import Institution from '../models/Institution.js'
-import { getSubscription } from './subscriptions.js'
+import { activateSubscription, getSubscription } from './subscriptions.js'
 import { DEFAULT_INSTITUTION_PLAN } from '../config/plans.js'
-import { planEntitlementsOf } from './planStore.js'
+import { planById, planEntitlementsOf } from './planStore.js'
 
 /**
- * The demo identities behind the instant-login buttons — one per role, so the
- * three dashboards can be seen side by side without signing up.
+ * The demo identities behind the instant-login buttons, so the dashboards and
+ * billing states can be inspected without signing up.
  *
  * Off unless INSTANT_LOGIN=true. These accounts are real rows with real roles;
- * nothing about the dashboards is faked.
+ * nothing about the dashboards is faked. `plan` is the paid plan the account is
+ * activated on, so the premium states are reachable in one click.
  */
 const INSTITUTION_NAME = 'Instant Demo Institute'
 
 export const INSTANT_IDENTITIES = [
   {
     role: 'student',
-    label: 'Student',
+    label: 'Student · Free',
     name: 'Demo Student',
     email: 'student@fablet.dev',
     summary: 'Free account, basic dashboard',
   },
   {
+    role: 'student',
+    label: 'Student · Pro',
+    name: 'Demo Pro Student',
+    email: 'pro@fablet.dev',
+    summary: 'Active Student Pro plan, premium unlocked',
+    plan: 'student-pro',
+  },
+  {
     role: 'institution',
-    label: 'Institution',
+    label: 'Institution · Owner',
     name: 'Demo Institution Owner',
     email: 'institution@fablet.dev',
     summary: 'Owns a demo institute on a 14-day trial',
-    institution: true,
+    institution: 'owner',
+  },
+  {
+    role: 'institution',
+    label: 'Institution · Member',
+    name: 'Demo Institution Member',
+    email: 'member@fablet.dev',
+    summary: 'Member of the demo institute, no owner controls',
+    institution: 'member',
   },
   {
     role: 'admin',
@@ -59,7 +76,30 @@ async function ensureUser(definition) {
     passwordHash: await hashPassword(env.instantLogin.password),
     isVerified: true,
     role: definition.role,
-    planId: definition.role === 'institution' ? DEFAULT_INSTITUTION_PLAN : 'student-basic',
+    planId: definition.plan ?? (definition.role === 'institution' ? DEFAULT_INSTITUTION_PLAN : 'student-basic'),
+  })
+}
+
+/** Put a demo account on a paid plan so the premium surfaces are reachable. */
+async function ensurePaidPlan(user, planId) {
+  const plan = planById(planId)
+  if (!plan || plan.amountUsdt <= 0) return
+
+  if (user.planId !== plan.id) {
+    user.planId = plan.id
+    await user.save()
+  }
+
+  const accountId = user._id.toString()
+  // The row must exist before it can be activated.
+  await getSubscription('user', accountId)
+  await activateSubscription({
+    accountType: 'user',
+    id: accountId,
+    planId: plan.id,
+    provider: 'demo',
+    reference: `demo-${plan.id}`,
+    periodDays: 30,
   })
 }
 
@@ -71,11 +111,15 @@ export async function ensureInstantLogins() {
   for (const definition of INSTANT_IDENTITIES) {
     const user = await ensureUser(definition)
 
+    if (definition.plan) await ensurePaidPlan(user, definition.plan)
+
     if (!definition.institution) continue
 
-    institution = user.institutionId
-      ? await Institution.findById(user.institutionId)
-      : null
+    // The institute is owned by the first institution identity that has no
+    // institution yet, so the member can join it afterwards.
+    if (!institution) {
+      institution = await Institution.findOne({ name: INSTITUTION_NAME })
+    }
 
     if (!institution) {
       institution = await Institution.create({
@@ -88,11 +132,16 @@ export async function ensureInstantLogins() {
         status: 'trialing',
       })
 
-      user.institutionId = institution._id
-      user.institutionRole = 'owner'
-      await user.save()
-
       await getSubscription('institution', institution._id.toString())
+    }
+
+    if (String(user.institutionId) !== String(institution._id)) {
+      user.institutionId = institution._id
+      user.institutionRole = definition.institution === 'owner' ? 'owner' : 'member'
+      if (!user.planId || user.planId === 'student-basic') {
+        user.planId = institution.planId
+      }
+      await user.save()
     }
   }
 
