@@ -1,10 +1,16 @@
+/**
+ * @file Webhook delivery log — the Stripe idempotency key.
+ *
+ * @remarks
+ * Stripe retries failed events, so `eventId` is unique and a duplicate delivery is
+ * acknowledged without re-applying subscription state. Without this table, a
+ * retried `invoice.paid` would extend a period twice.
+ *
+ * Records expire after 90 days. Stripe's own retry window is measured in days, so
+ * 90 days is comfortably past the point where a redelivery is possible.
+ */
 import mongoose from 'mongoose'
 
-/**
- * Webhook delivery log. Stripe retries failed events, so the event id is the
- * idempotency key: a duplicate delivery is acknowledged without re-applying
- * the subscription state. Records expire after 90 days.
- */
 const stripeEventSchema = new mongoose.Schema({
   eventId: { type: String, required: true, unique: true },
   type: { type: String, default: '' },

@@ -1,10 +1,23 @@
+/**
+ * @file One student's progress through one course.
+ *
+ * @remarks
+ * **The unique index on `(userId, courseId)` is the whole design.** There is
+ * exactly one row per pair, which is why the writers are upserts:
+ * `$addToSet`/`$pull` for completed lessons and `$push` for attempts.
+ *
+ * `completedLessons` stores lesson ids as strings, not refs. Lessons are embedded
+ * subdocuments of a course and are addressed by index in the editor, so a ref
+ * would imply a collection that does not exist. The consequence is that progress
+ * must be reconciled against the live curriculum when it is read — which is
+ * exactly what `GET /api/students/progress` does, and why an unpublished course
+ * drops out of the report.
+ *
+ * `attempts` keeps **every** submission, not the best one. The dashboard derives
+ * an average from them; a future chart can show improvement over time.
+ */
 import mongoose from 'mongoose'
 
-/**
- * One student's progress through one course: the lesson ids they marked
- * complete and every quiz attempt they submitted, so the dashboard can chart
- * real history rather than catalogue guesses.
- */
 const attemptSchema = new mongoose.Schema(
   {
     lessonId: { type: String, required: true },

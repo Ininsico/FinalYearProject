@@ -1,9 +1,27 @@
+/**
+ * @file A crypto payment intent.
+ *
+ * @remarks
+ * Truth about whether it was paid always comes from the provider (Binance deposit
+ * history), never from the client. Creating an intent only reserves an amount and
+ * a window; crediting it is `reconcileIntents` in `lib/payments.js`.
+ *
+ * **`minAmount` and `maxAmount` encode the tolerance band** at creation time, so a
+ * later change to `PAYMENTS_TOLERANCE_PERCENT` cannot retroactively alter an open
+ * intent. They are what turn a deposit into `confirmed`, `overpaid` or `mismatch`.
+ *
+ * **`consumedTxIds` is the anti-reuse ledger.** A transaction id recorded here can
+ * never credit another intent, so two subscriptions cannot share one deposit.
+ *
+ * **`status` is a state machine, and `mismatch` is not terminal** — it means a
+ * partial deposit arrived and the window is still open. `failed` is for an
+ * infrastructure problem; `expired` means the window closed unpaid.
+ *
+ * `reference` (`FBLT-…`) is the human-facing identifier a student quotes to
+ * support; `_id` is what the routes use.
+ */
 import mongoose from 'mongoose'
 
-/**
- * A crypto payment intent. Truth about whether it was paid always comes from the
- * provider (Binance deposit history), never from the client.
- */
 const paymentIntentSchema = new mongoose.Schema(
   {
     reference: { type: String, required: true, unique: true, index: true },

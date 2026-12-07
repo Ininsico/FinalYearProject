@@ -1,3 +1,25 @@
+/**
+ * @file One ingested source document and its extraction state.
+ *
+ * @remarks
+ * **The extracted text is the durable artifact.** The uploaded bytes are discarded
+ * after extraction unless object storage is configured, which is why a failed
+ * document can be retried without a re-upload.
+ *
+ * **`status` is a state machine, and it is written before each stage runs**, so a
+ * crash leaves the last stage visible instead of a silent stall. A job stuck in a
+ * working stage past `KNOWLEDGE_STALE_MINUTES` is requeued by the worker.
+ *
+ * **Dedup is `(institutionId, checksum)`.** The same bytes uploaded twice by one
+ * tenant return the existing document rather than creating a second copy and a
+ * duplicate set of graph nodes; platform documents (`institutionId: null`) dedupe
+ * against each other through the same key.
+ *
+ * **`blocks` is the page map**, not the content: a character span per page, so a
+ * chunk can be traced back to page N for the citation UI.
+ *
+ * `shareState` is opt-in and one-way in effect — see `lib/knowledge/pool.js`.
+ */
 import mongoose from 'mongoose'
 
 const blockSchema = new mongoose.Schema(
@@ -9,12 +31,6 @@ const blockSchema = new mongoose.Schema(
   { _id: false }
 )
 
-/**
- * One ingested source document. The extracted text is the durable artifact — the
- * uploaded bytes are discarded after extraction unless object storage is
- * configured. `checksum` is the dedupe key within a scope, so re-uploading the
- * same file never creates a second document or duplicate graph nodes.
- */
 const knowledgeDocumentSchema = new mongoose.Schema(
   {
     institutionId: {

@@ -1,6 +1,17 @@
+/**
+ * @file The append-only audit record.
+ *
+ * @remarks
+ * `recordAudit` in `lib/audit.js` is the only writer, and no route updates or
+ * deletes an event — that is what makes the trail trustworthy. `actorId` and
+ * `actorEmail` are stored separately from the user row so the record survives a
+ * rename or a deletion.
+ *
+ * `before` and `after` are `Mixed`: different resources have different
+ * interesting fields, and a union type would be worse than two snapshots.
+ */
 import mongoose from 'mongoose'
 
-/** Append-only record of who changed what. Never updated or deleted by any route. */
 const auditEventSchema = new mongoose.Schema(
   {
     actorId: { type: String, default: null },

@@ -1,3 +1,26 @@
+/**
+ * @file One subscription per billing account.
+ *
+ * @remarks
+ * The account, not the user, owns this row: `user:<id>` for a student and
+ * `institution:<id>` for a tenant, so one machine serves both B2C and B2B. Every
+ * read and write goes through `lib/subscriptions.js`, which is where the
+ * lifecycle rules live; this file is only the shape.
+ *
+ * **The Stripe fields are a projection.** Stripe owns card subscriptions, and
+ * `stripeCustomerId` / `stripeSubscriptionId` / `stripeStatus` /
+ * `cancelAtPeriodEnd` are what the webhook writes. The sparse unique indexes mean
+ * one Stripe customer or subscription can never be attached to two accounts,
+ * while Crypto-only accounts leave the fields null.
+ *
+ * **`history` is capped at 100 by the writers**, newest first, and is the only
+ * narrative a customer or operator sees: activated, renewed, plan changed,
+ * cancel scheduled, payment failed. It is appended, never rewritten.
+ *
+ * `currentPeriodEnd` is the field that matters most: `isLive` treats `trialing`
+ * and `canceled` as still live **until** it passes. Cancelling schedules an
+ * ending; it does not revoke access.
+ */
 import mongoose from 'mongoose'
 
 const historyEntry = new mongoose.Schema(
@@ -10,11 +33,6 @@ const historyEntry = new mongoose.Schema(
   { _id: false }
 )
 
-/**
- * One subscription per account. An "account" is either a single user
- * (`user:<id>`, for student plans) or an institution (`institution:<id>`), so the
- * same billing machinery serves both the B2C and B2B models.
- */
 const subscriptionSchema = new mongoose.Schema(
   {
     accountId: { type: String, required: true, unique: true, index: true },

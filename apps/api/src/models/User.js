@@ -1,3 +1,31 @@
+/**
+ * @file The user document: identity, role, institution membership, sessions.
+ *
+ * @remarks
+ * **Two fields are `select: false`** — `passwordHash` and `refreshTokens`. A query
+ * will not return them unless it opts in explicitly, so a route that forgets to
+ * think about secrets still cannot leak one by accident. Every place that needs
+ * them asks with `.select('+passwordHash')` or `.select('+refreshTokens')`.
+ *
+ * **Roles are flat, membership is not.** `role` decides which console a user
+ * lands in (`student`, `institution`, `admin`); `institutionId` and
+ * `institutionRole` then decide what they may do inside an institution. An
+ * institution owner is `role: 'institution'` **plus**
+ * `institutionRole: 'owner'` — the two are not interchangeable, and the
+ * institution routes check both.
+ *
+ * **`refreshTokens` holds hashes, not tokens.** At most five are kept, each the
+ * sha256 of a signed refresh token; revocation is a filter on this array. See
+ * `lib/session.js` for the rotation rules.
+ *
+ * **`toPublicJSON` is the only safe way out.** It drops the hash, the token set
+ * and the plan internals, and is what every route returns. `serializeUser` in the
+ * admin router is a deliberately wider shape for the console.
+ *
+ * `isVerified` gates sign-in: a student who has not clicked the activation link
+ * cannot log in, while admins are provisioned verified. B2B onboarding also
+ * starts verified, because it is gated by the subscription rather than email.
+ */
 import mongoose from 'mongoose'
 import bcrypt from 'bcryptjs'
 

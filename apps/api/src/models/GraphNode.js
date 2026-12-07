@@ -1,3 +1,25 @@
+/**
+ * @file A concept in the knowledge graph.
+ *
+ * @remarks
+ * **`labelKey` is the identity, `label` is the display.** Every comparison,
+ * dedupe and pool mapping keys on the normalised `labelKey` (lowercase,
+ * alphanumerics only), so "Pushdown Automaton" and "pushdown  automaton" are the
+ * same node while the original capitalisation survives for the UI.
+ *
+ * **`scope` separates the private graph from the shared pool.** A node is
+ * `institution` (one tenant), `platform`, or `pool` (cross-institution), and every
+ * query filters on it. `canonicalId` links an institution node to its pool
+ * counterpart without merging the scopes.
+ *
+ * **`mergedInto` is a tombstone, not a delete.** A node that lost a merge points
+ * at the survivor; readers filter these out (`mergedInto: null`), and history is
+ * preserved if a fold ever needs explaining.
+ *
+ * **`sources` is the explainability contract.** Each entry names the chunk, the
+ * document, the page and the excerpt that justified this concept, which is what
+ * lets a reviewer audit the graph instead of trusting it.
+ */
 import mongoose from 'mongoose'
 
 const sourceSchema = new mongoose.Schema(
@@ -12,15 +34,6 @@ const sourceSchema = new mongoose.Schema(
   { _id: false }
 )
 
-/**
- * A concept in the graph. The same concept can arrive from several documents and
- * several institutions; `sources` accumulates every citation while the node stays
- * a single vertex, so the graph is a graph and not a pile of near-duplicates.
- *
- * `scope` separates an institution's private graph from the shared pool.
- * `mergedInto` tombstones a node that lost a merge resolution, so its edges can be
- * repointed without mutating history.
- */
 const graphNodeSchema = new mongoose.Schema(
   {
     scope: { type: String, enum: ['institution', 'pool'], required: true, index: true },

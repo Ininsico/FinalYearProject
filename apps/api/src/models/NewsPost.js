@@ -1,9 +1,17 @@
+/**
+ * @file A Fablet newsletter post.
+ *
+ * @remarks
+ * Written and published from the operator console, shown in every student
+ * account. `body` is markdown and is rendered by the client's own renderer, not by
+ * a third-party library — so the accepted subset is deliberately small.
+ *
+ * `publishedAt` records when the post first became visible. Unpublishing clears
+ * it, and re-publishing sets it again, which means the feed order follows the
+ * latest publication rather than the original draft date.
+ */
 import mongoose from 'mongoose'
 
-/**
- * A Fablet newsletter post, written and published from the operator console
- * and shown in every student account.
- */
 const newsPostSchema = new mongoose.Schema(
   {
     title: { type: String, required: true, trim: true, maxlength: 160 },

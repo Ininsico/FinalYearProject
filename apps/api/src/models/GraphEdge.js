@@ -1,10 +1,15 @@
+/**
+ * @file A typed relationship between two graph nodes.
+ *
+ * @remarks
+ * Recurrence is folded into `weight` rather than duplicated as parallel edges, so
+ * "is-a" seen in three documents is one edge with weight 3. The unique index on
+ * `(scope, institutionId, from, to, relationKey)` enforces that by construction —
+ * `relationKey` is the normalised relation, so two phrasings of the same
+ * relationship fold together.
+ */
 import mongoose from 'mongoose'
 
-/**
- * A typed relationship between two graph nodes. Recurrence is folded into
- * `weight` rather than duplicated as parallel edges, so "is-a" seen in three
- * documents is one edge with weight 3.
- */
 const graphEdgeSchema = new mongoose.Schema(
   {
     scope: { type: String, enum: ['institution', 'pool'], required: true, index: true },

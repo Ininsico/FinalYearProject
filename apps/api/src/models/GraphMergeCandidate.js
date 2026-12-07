@@ -1,11 +1,20 @@
+/**
+ * @file A proposed concept merge awaiting a human decision.
+ *
+ * @remarks
+ * Anything scoring between `KNOWLEDGE_REVIEW_MERGE` and `KNOWLEDGE_AUTO_MERGE`
+ * lands here, so an uncertain adjudication never silently fuses two different
+ * concepts. Above the auto threshold the merge happens without a row here; below
+ * the review threshold nothing is recorded at all.
+ *
+ * **Labels are denormalised** (`aLabel`, `bLabel`) so the review queue renders
+ * without joining two graph nodes per row.
+ *
+ * **The pair is ordered canonically** (`aId` < `bId`) and uniquely indexed, so the
+ * same two nodes cannot queue twice no matter which order they were scored in.
+ */
 import mongoose from 'mongoose'
 
-/**
- * A proposed merge the model was not confident enough to apply on its own.
- * Anything scoring between the review and auto-merge thresholds lands here for a
- * human to accept or reject, so an uncertain adjudication never silently fuses
- * two different concepts.
- */
 const graphMergeCandidateSchema = new mongoose.Schema(
   {
     scope: { type: String, enum: ['institution', 'pool'], required: true, index: true },

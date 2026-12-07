@@ -1,11 +1,18 @@
+/**
+ * @file A retrievable slice of a document, mirrored into Chroma.
+ *
+ * @remarks
+ * The Mongo copy is the **authority for provenance**: a graph node cites a chunk
+ * id, and this row carries the page and character span that produced the
+ * citation. Chroma holds only the vectors under the same `key`, so losing Chroma
+ * loses search but not the ability to rebuild it.
+ *
+ * `key` is `<documentId>-<order>`, the same id the AI service indexes under, which
+ * is what makes a citation from the model resolvable here. `order` is the position
+ * in the document, so the console can render chunks in reading order.
+ */
 import mongoose from 'mongoose'
 
-/**
- * A retrievable slice of a document, mirrored into a Chroma collection under the
- * same `key`. The Mongo copy is the authority for provenance — a graph node cites
- * a chunk id, and the chunk carries the page and character span that produced the
- * citation — while Chroma only holds the vectors for similarity search.
- */
 const knowledgeChunkSchema = new mongoose.Schema(
   {
     documentId: {

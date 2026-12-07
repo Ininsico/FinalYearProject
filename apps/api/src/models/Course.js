@@ -1,11 +1,33 @@
+/**
+ * @file A course: catalogue metadata plus a structured curriculum.
+ *
+ * @remarks
+ * **The collection is still `coursemodules`.** It predates the split between
+ * "course module" and "course with a curriculum", and renaming it would mean a
+ * migration for no functional gain. The model name is `Course`; only the storage
+ * name is historical.
+ *
+ * **The curriculum is embedded, not relational.** `curriculum[] → lessons[]` are
+ * subdocuments with their own `_id`s, edited by index (`sections/:si/lessons/:li`)
+ * and replaced wholesale inside `course.curriculum`. That keeps a course readable
+ * in one query and makes the editor's save a single document write — at the cost
+ * of not being able to query "every quiz question mentioning X" cheaply.
+ *
+ * **`premium` is meaningless for Fablet's own courses.** The `pre('save')` hook
+ * forces it to `false` whenever `institutionId` is null, so a stray edit cannot
+ * put a paid wall on a free course. `serializeCourse` enforces the same rule on
+ * the way out.
+ *
+ * **`knowledge` is source material, not content.** It is the text the AI service
+ * chunks and embeds for retrieval; `knowledgeGraph` is the concept graph extracted
+ * from it. Neither is shown to students — `serializeCourse` only includes them
+ * when the caller asks.
+ *
+ * **`status` is the publish switch.** Only `published` courses appear in
+ * `GET /api/dictionary`; setting it stamps or clears `publishedAt`.
+ */
 import mongoose from 'mongoose'
 
-/**
- * A full course: catalogue metadata plus a structured curriculum
- * (sections → lessons of type video/reading/exercise/quiz/assignment/project).
- * The collection name is kept from the earlier flat "course module" model so
- * existing data carries over without a migration.
- */
 const quizPairSchema = new mongoose.Schema(
   {
     left: { type: String, default: '', maxlength: 200 },
