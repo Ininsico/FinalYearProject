@@ -1,3 +1,32 @@
+/**
+ * @file The ingestion state machine.
+ *
+ * A document moves `queued → extracting → chunking → indexing → graphing →
+ * merging → ready`, and any failure parks it back at `queued` (to retry) or at
+ * `failed` once `maxAttempts` is spent.
+ *
+ * @remarks
+ * **The stage is written before the work runs.** `advance()` updates Mongo, then
+ * the step executes. That ordering is what turns a crash into a visible stage
+ * instead of a document that silently never finishes — and it is what lets the
+ * worker tell a stuck job from a finished one.
+ *
+ * **Chunking is deliberately duplicated with `services/ai/kb.py`.** The service
+ * chunks at 180/30 for its own store; this one does the same so the chunk ids the
+ * model cites (by index) line up with the rows persisted here. If one changes,
+ * the other must.
+ *
+ * **The graph is built in batches** (`KNOWLEDGE_GRAPH_BATCH`), then folded
+ * together. One huge PDF would otherwise blow the prompt window. Batching is also
+ * why node sources are indices into the batch: they are mapped back to the global
+ * chunk list before persistence.
+ *
+ * **Re-ingesting is safe.** Chunks are replaced wholesale, and node upserts dedupe
+ * their citations by chunk id, so a retry cannot double-count evidence.
+ *
+ * **A failed document is not deleted.** It keeps its extracted text, so a retry
+ * costs no re-upload and no extraction call.
+ */
 import crypto from 'node:crypto'
 import KnowledgeDocument from '../../models/KnowledgeDocument.js'
 import KnowledgeChunk from '../../models/KnowledgeChunk.js'

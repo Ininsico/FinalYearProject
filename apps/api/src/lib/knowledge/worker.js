@@ -1,3 +1,28 @@
+/**
+ * @file Background ingestion worker.
+ *
+ * @remarks
+ * Deliberately shaped like `paymentWatcher.js`: module-level singletons, an
+ * idempotent `start`, `unref()` so the timer never holds the process open, an
+ * immediate first tick, and a per-tick `try/catch` that logs and continues.
+ *
+ * **The claim is the important difference.** `claimNext` takes a document with an
+ * atomic `findOneAndUpdate` on `{ status: 'queued' }`, so two API instances
+ * cannot ingest the same document twice — which matters because the deploy can
+ * overlap instances for a few seconds.
+ *
+ * **Stale jobs are requeued first, every tick.** A document whose `job.startedAt`
+ * is older than `KNOWLEDGE_STALE_MINUTES` was abandoned by a process that died
+ * mid-stage; asking it to continue would leave it stuck forever.
+ *
+ * **Ingestion is sequential, not parallel.** The AI service paces itself, so
+ * running five documents concurrently would only queue internally while each one
+ * held a claim and looked stuck. Each tick drains up to five, one at a time, and
+ * the next tick picks up the rest.
+ *
+ * `requeueStale` and `knowledgeTick` are exported so an operator can force a pass
+ * from a script without waiting for the interval.
+ */
 import KnowledgeDocument from '../../models/KnowledgeDocument.js'
 import { env } from '../../config/env.js'
 import { runIngest } from './ingest.js'

@@ -1,4 +1,21 @@
-/** Response shapes for the knowledge console. */
+/**
+ * @file Response shapes for the knowledge console.
+ *
+ * @remarks
+ * One rule: **the console never receives a raw document.** Extraction stores
+ * whole documents, including up to 200 000 characters of text; a list of twenty
+ * would be unusable on a wire and unreasonable in a browser.
+ *
+ * So every serializer here takes the document and decides what a client needs:
+ *
+ * - `serializeDocument` omits `text` and `blocks` unless `includeText` is set,
+ *   which only the detail route does
+ * - `serializeChunk` returns the chunk a citation links to, with its page
+ * - `serializeNode` returns a concept and its evidence **count**, not the
+ *   evidence itself — that is `nodeWithProvenance`'s job
+ * - dates are normalised to ISO strings, because Mongo hands back `Date` objects
+ *   and a console that formats one inconsistently is a bug report
+ */
 
 const iso = (value) => (value ? new Date(value).toISOString() : null)
 

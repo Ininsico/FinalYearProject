@@ -1,3 +1,33 @@
+/**
+ * @file Graph persistence: concepts, edges, provenance, and scoping.
+ *
+ * @remarks
+ * **`scope` is the tenant key**, and it is the first thing to understand here.
+ * Collections and queries are derived from it by `collectionFor`:
+ *
+ * | Scope | Meaning | Chroma collection |
+ * | --- | --- | --- |
+ * | `institution` | One tenant's private graph | `kb-inst-<institutionId>` |
+ * | `platform` | Platform material, still private to the platform | `kb-platform` |
+ * | `pool` | The shared canonical graph | `kb-pool` |
+ *
+ * Every read and write filters on `scope` **and** `institutionId`, so a pooled
+ * node and a private node with the same label are different rows and can never
+ * collide.
+ *
+ * **Every node carries its evidence.** `sources` is a list of `{ chunkId,
+ * documentId, page, snippet }` — the exact page and excerpt that justified the
+ * concept. That is the explainability contract: a reviewer can open any node and
+ * see why it exists. `nodeWithProvenance` assembles that view.
+ *
+ * **A merged node is tombstoned, never deleted.** `mergedInto` points at the
+ * survivor, and `readGraph` filters those rows out — so a fold is reversible in
+ * principle and a stale id always resolves to something.
+ *
+ * `pruneDocumentNodes` deletes only concepts that **no other document** still
+ * justifies, and removes their edges with them. Deleting a document must not take
+ * a shared concept with it.
+ */
 import GraphNode from '../../models/GraphNode.js'
 import GraphEdge from '../../models/GraphEdge.js'
 import KnowledgeChunk from '../../models/KnowledgeChunk.js'
@@ -12,10 +42,6 @@ export function collectionFor({ scope, institutionId }) {
 
 const snippetOf = (text, limit = 320) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, limit)
 
-/**
- * Turn one extracted node into a persisted GraphNode, carrying the evidence that
- * justifies it: which chunk, which document, which page, and the excerpt itself.
- */
 export async function upsertNode({
   scope,
   institutionId = null,

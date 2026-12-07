@@ -1,17 +1,34 @@
+/**
+ * @file The cross-institution concept pool.
+ *
+ * An institution's graph stays private. When a document is marked `pooled`, its
+ * concepts are **also** projected into the canonical `pool` scope, where the same
+ * concept contributed by two institutions collapses into one node whose evidence
+ * spans both.
+ *
+ * @remarks
+ * Two properties make this safe to operate:
+ *
+ * - **Private text is never copied.** A pooled node carries the same `sources`
+ *   excerpts as any other node, but the console's corroboration report exposes
+ *   only labels and counts. Cross-tenant reads never return another tenant's
+ *   document text.
+ * - **Projection is additive and one-way.** Sharing a document later projects its
+ *   concepts; unsharing stops future projection but does not retract what was
+ *   already contributed. Otherwise a corroboration report would rewrite itself
+ *   every time someone changed their mind.
+ *
+ * `corroboration()` is the payoff: for each pooled concept, how many distinct
+ * institutions and documents stand behind it. A concept seen by three colleges is
+ * stronger evidence than one seen by a single course, and that ranking is what
+ * makes the pool worth contributing to.
+ *
+ * The institution-side node keeps a `canonicalId` pointing at its pool
+ * counterpart, so the two views stay linked without merging the scopes.
+ */
 import GraphNode from '../../models/GraphNode.js'
 import { labelKey } from './merge.js'
 
-/**
- * The cross-institution pool.
- *
- * An institution's graph stays private. When a document is marked `pooled`, its
- * nodes are also projected into the canonical `pool` scope, where the same
- * concept contributed by two institutions collapses into one node whose sources
- * span both. The institution node keeps a `canonicalId` pointing at the pool
- * node, so corroboration can be counted without exposing private text.
- */
-
-/** Find or create the pool node for a concept, preserving the contributing label. */
 export async function mergeIntoPool({ node }) {
   if (!node) return null
 

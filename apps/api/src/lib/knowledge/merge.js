@@ -1,17 +1,58 @@
+/**
+ * @file Concept deduplication: scoring, adjudication, and folding.
+ *
+ * Deciding that "PDA" and "Pushdown Automaton" are one concept is the hardest
+ * judgement in the pipeline, and this module splits it into a cheap pre-filter
+ * and one model call.
+ *
+ * @remarks
+ * **The scoring rules are pure.** `labelKey`, `tokens`, `jaccard`,
+ * `editDistance`, `preScore` and `decide` touch nothing — no database, no model —
+ * so the thresholds can be reasoned about and tested directly. Everything that
+ * does I/O (`resolveNode`, `scoreCandidates`) is a thin wrapper around them. This
+ * mirrors the split in `payments.js`, where `reconcileIntents` holds the money
+ * rules.
+ *
+ * **The pre-filter is never the final answer when the model is reachable.** It
+ * decides only which pairs are worth a call, because scoring 400 siblings
+ * individually would be absurd. It takes the maximum of three signals — token
+ * Jaccard, character edit similarity, and containment — because each one fails
+ * differently: Jaccard punishes "automata" vs "finite automata" for the extra
+ * word, and edit distance cannot see word order at all.
+ *
+ * **Acronyms bypass the lexical floor entirely.** `PDA` and `Pushdown Automaton`
+ * share no tokens and almost no characters, so no lexical score can ever connect
+ * them — yet they are usually the same concept. Acronyms are therefore admitted
+ * to adjudication unconditionally and given their own reserved slots, so a real
+ * match cannot sort below a lexical one and be capped out of the batch before the
+ * model sees it.
+ *
+ * **Three outcomes per pair**, from `decide`:
+ *
+ * | Score | Outcome |
+ * | --- | --- |
+ * | `>= KNOWLEDGE_AUTO_MERGE` (0.9) | Merge with no human |
+ * | `>= KNOWLEDGE_REVIEW_MERGE` (0.6) | Queue for review |
+ * | below | Keep separate, silently |
+ *
+ * **An exact label match merges without a model call**, because there is nothing
+ * to adjudicate.
+ *
+ * **A fold repoints everything.** `mergeNodes` unions the document and course
+ * ids, unions the citations keyed by chunk, repoints inbound and outbound edges at
+ * the survivor, folds the duplicate edges that repointing can create (summing
+ * their weights), drops the resulting self-loops, tombstones the loser, and
+ * resolves any pending review candidate that referenced it. The survivor is the
+ * node with **more evidence**, not the newer one.
+ *
+ * If the model is unreachable the pair still scores — on the token pre-score —
+ * and is marked `method: 'token'`, so ingestion never stalls on a provider.
+ */
 import GraphNode from '../../models/GraphNode.js'
 import GraphEdge from '../../models/GraphEdge.js'
 import GraphMergeCandidate from '../../models/GraphMergeCandidate.js'
 import { env } from '../../config/env.js'
 import { callAi } from '../aiService.js'
-
-/**
- * Concept deduplication.
- *
- * The scoring rules are pure so they can be reasoned about (and unit-tested)
- * without a database or a model; every I/O path is a thin wrapper around them.
- * Mirrors the split in `payments.js`, where `reconcileIntents` holds the money
- * rules and `reconcilePayments` does the fetching.
- */
 
 const STOP_WORDS = new Set([
   'a', 'an', 'the', 'of', 'and', 'or', 'to', 'in', 'for', 'on', 'with', 'from',
