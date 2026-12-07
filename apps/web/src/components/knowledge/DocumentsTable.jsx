@@ -1,3 +1,20 @@
+/**
+ * @file The documents table used by both knowledge consoles.
+ *
+ * @remarks
+ * Presentational and fully controlled by props, so the same table serves two very
+ * different permissions: the institution console passes real handlers, and the
+ * admin console passes no-ops so an operator can read a tenant's documents without
+ * being offered a delete button that would act on them.
+ *
+ * `showInstitution` adds the Institution column, which is only meaningful
+ * cross-tenant — the institution console already knows whose documents it is
+ * looking at.
+ *
+ * A row's status chip is the ingestion stage, so "queued" and "graphing" are
+ * normal states and not errors; only `failed` means a document needs attention.
+ * Rows are keyboard-openable because the detail view carries the citations.
+ */
 import { CircleNotch, Trash, ArrowClockwise, CaretRight, UploadSimple } from "@phosphor-icons/react"
 import { StatusChip, ShareChip, Meta, EmptyState } from "./ui"
 

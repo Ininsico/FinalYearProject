@@ -1,3 +1,28 @@
+/**
+ * @file The whole billing console, shared by students and institutions.
+ *
+ * @remarks
+ * This one component carries every billing behaviour the product has, which is why
+ * the two billing pages are thin wrappers around it.
+ *
+ * **Three asynchronous flows are reconciled here:**
+ *
+ * 1. **Returning from Stripe.** `?checkout=success&session_id=…` is exchanged with
+ *    `confirmStripeCheckout`, then the query is stripped with a `replace`
+ *    navigation so a refresh cannot replay it. This is the webhook's fallback, not
+ *    a duplicate — whichever lands first settles the period.
+ * 2. **Waiting on a crypto deposit.** While an intent is open, `confirmPayment` is
+ *    polled every 20 seconds and a countdown ticks toward `expiresAt`. There is no
+ *    crypto webhook, so polling is the only way this completes.
+ * 3. **Choosing a provider.** `stripe` navigates to the hosted URL; `crypto`
+ *    creates an intent and starts the wait. The provider radio is driven by
+ *    `billing.providers[].available`, so an unconfigured provider is disabled
+ *    rather than failing on click.
+ *
+ * Everything re-reads `fetchBilling()` after a successful action, because the
+ * response is the single source of truth for plan, period, invoices and the open
+ * intent.
+ */
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import {

@@ -1,3 +1,17 @@
+/**
+ * @file One section: its title, and the lessons inside it.
+ *
+ * @remarks
+ * Sections and lessons are addressed **by index** rather than id, because they are
+ * embedded arrays in the course document and the editor's own navigation already
+ * uses positions (`/modules/:courseId/sections/:si`). Renaming or deleting a
+ * section therefore shifts every later route — which is fine, because the response
+ * returns the whole course and the page navigates from it.
+ *
+ * **Deleting is separated into a danger zone.** Removing a section takes its
+ * lessons with it, so the action sits at the bottom of the page behind its own
+ * confirmation rather than next to an editable field.
+ */
 import { useEffect, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import {

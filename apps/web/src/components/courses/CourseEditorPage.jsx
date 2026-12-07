@@ -1,3 +1,19 @@
+/**
+ * @file Create, edit, publish and delete a course — for either surface.
+ *
+ * @remarks
+ * The `courses` prop is an API object (`list`, `get`, `create`, `update`,
+ * `remove`), so the admin console and the institution workspace use one component
+ * with different bindings. `courseId === "new"` means create; anything else loads
+ * an existing course.
+ *
+ * **Publishing is a status write, not a separate action.** `setStatus` sends a
+ * `PATCH` with `status`, and the server stamps `publishedAt` — that single field is
+ * what puts the course into the public dictionary.
+ *
+ * Deletion navigates back to `basePath` rather than staying on a page whose
+ * subject no longer exists.
+ */
 import { useCallback, useEffect, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { ArrowLeft, CircleNotch, Trash, Warning, CheckCircle } from "@phosphor-icons/react"

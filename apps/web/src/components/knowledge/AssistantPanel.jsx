@@ -1,3 +1,31 @@
+/**
+ * @file The voice-assistant chat panel.
+ *
+ * @remarks
+ * The full turn, with a fallback at every step:
+ *
+ * ```
+ * createRecorder (VAD) → transcribe → askAssistant → speak + playAudio
+ *                                                 ↘ speakLocally (browser)
+ * ```
+ *
+ * **A turn cannot be sent twice.** `inFlightRef` blocks a second submission
+ * outright, and `lastQuestionRef` rejects the same question within 1.5 seconds —
+ * both are needed, because the microphone can fire `onSpeechEnd` while the user is
+ * also pressing send, and Whisper can return a near-duplicate of the previous
+ * turn.
+ *
+ * **`busy` is one of `transcribing`, `thinking` or `speaking`**, not a boolean, so
+ * the UI can say which stage is slow. A slow model should look like a slow model,
+ * not like a broken button.
+ *
+ * `status` decides whether the mic is offered at all; when it is not, typing still
+ * works. `courseId` is `null` for general knowledge, which is what the API expects
+ * — see the note on `nullish` in `apps/api/src/routes/assistant.js`.
+ *
+ * `starter` lets the institution page push a suggested question in, and
+ * `onStarterUsed` clears it so the same prompt is not replayed on re-render.
+ */
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   Microphone,

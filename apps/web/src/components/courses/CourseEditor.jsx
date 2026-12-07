@@ -1,3 +1,24 @@
+/**
+ * @file The course details form, including its knowledge sources.
+ *
+ * @remarks
+ * This is the form `CourseEditorPage` renders, and it owns three things:
+ *
+ * - **Details** — title, subject, level, summary, description, topics, outcomes and
+ *   the premium/sponsored flags.
+ * - **The curriculum index** — read-only, linking into the section editor, because
+ *   reordering lessons inside a form with a save button would be worse than a
+ *   dedicated page.
+ * - **The knowledge sources** — the RAG material the AI grounds in, with
+ *   add/remove and a file upload that goes through `onExtract`.
+ *
+ * `form` is local and `onSave` is called with a payload; the editor never writes.
+ * That separation is what lets the same component serve the admin console and the
+ * institution workspace, which differ only in which API `onSave` reaches.
+ *
+ * `LESSON_TYPES` is exported because the lesson editor needs the same vocabulary —
+ * one list, not two that can disagree.
+ */
 import { useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import {

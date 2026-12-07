@@ -1,3 +1,23 @@
+/**
+ * @file One lesson: markdown content, and a four-type quiz builder.
+ *
+ * @remarks
+ * Shared by the operator console and the institution workspace; the caller
+ * supplies `courses.get`, `structure`, `ai` and `basePath`. The page never knows
+ * which surface it is on, which is why the two lesson editors cannot drift.
+ *
+ * **AI output is a draft, not a save.** "Generate content (RAG)" and the quiz
+ * generator fill the form and leave it dirty; nothing is persisted until the editor
+ * saves. That is what lets an instructor generate, read, and discard.
+ *
+ * **`cleanQuiz()` is the validation gate.** The builder accepts four question
+ * types — `mcq`, `truefalse`, `fillblank`, `match` — and strips incomplete rows
+ * before saving (an mcq with one option, a match pair missing a side), so the
+ * stored curriculum never contains a question that cannot be graded.
+ *
+ * The preview toggle renders through the project's own `Markdown` component, the
+ * same one students see.
+ */
 import { useEffect, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import {
