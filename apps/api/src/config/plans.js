@@ -113,6 +113,20 @@ export function plansForAudience(audience) {
   return PLANS.filter((plan) => !audience || plan.audience === audience)
 }
 
+/**
+ * Billing accounts are keyed `user:<id>` and `institution:<id>`, while plans are
+ * sold to a `student` or `institution` audience. These two vocabularies are not
+ * the same string, so map a billing account type onto the plan audience it buys.
+ */
+export function audienceForAccountType(accountType) {
+  return accountType === 'institution' ? 'institution' : 'student'
+}
+
+/** True when a plan belongs to the given billing account type. */
+export function planSoldToAccount(plan, accountType) {
+  return Boolean(plan) && plan.audience === audienceForAccountType(accountType)
+}
+
 /** Plans with entitlements inlined, shaped for the API (amount kept in `amountUsdt`). */
 export function plansWithEntitlements() {
   return PLANS.map((plan) => ({ ...plan }))

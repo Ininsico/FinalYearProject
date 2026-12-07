@@ -21,7 +21,9 @@
  * without resetting the others.
  */
 import Plan from '../models/Plan.js'
-import { PLANS } from '../config/plans.js'
+import { PLANS, audienceForAccountType, planSoldToAccount } from '../config/plans.js'
+
+export { audienceForAccountType, planSoldToAccount }
 
 /**
  * The live plan catalogue: database-backed (seeded from the static defaults)

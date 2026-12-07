@@ -587,6 +587,10 @@ export async function startStripeCheckout({ accountType, id, user, plan }) {
     success_url: `${base}?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${base}?checkout=cancelled`,
     allow_promotion_codes: true,
+    // Plans are priced in USD and card charges are USD at par with the USDT
+    // list price. Left on, Stripe would show a converted local currency and
+    // charge that instead, so the amount on the page would not match the plan.
+    adaptive_pricing: { enabled: false },
     billing_address_collection: 'auto',
     customer_update: { address: 'auto', name: 'auto' },
     subscription_data: {

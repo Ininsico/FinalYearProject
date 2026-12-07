@@ -98,7 +98,7 @@ export default function SignIn() {
 
   async function demoLogin(identity) {
     setDemoOpen(false)
-    setDemoBusy(identity.role)
+    setDemoBusy(identity.email)
     setError("")
     try {
       const user = await signIn(identity.email, identity.password)
@@ -156,7 +156,7 @@ export default function SignIn() {
             >
               {demos.map((identity) => (
                 <button
-                  key={identity.role}
+                  key={identity.email}
                   role="menuitem"
                   type="button"
                   onClick={() => demoLogin(identity)}
