@@ -164,6 +164,8 @@ Base `http://127.0.0.1:8001`, all requiring `X-AI-Key`.
 
 | Method | Path | Groq quota | Purpose |
 |---|---|---|---|
+| GET | `/health` | no | `{ok, model, usage}` — also reachable without `X-AI-Key` |
+| GET | `/status` | no | `{usage}` from the guard — also reachable without `X-AI-Key` |
 | POST | `/extract` | no | File → `{title, text, kind, pages, blocks}` |
 | POST | `/kb/index` | no | Upsert chunks into a Chroma collection |
 | POST | `/kb/query` | no | Cosine search → `{results:[{id,text,metadata,score}]}` |
@@ -176,6 +178,16 @@ budget, matching the existing `/extract` precedent.
 
 The legacy `/index`, `/generate` and `/graph` routes are untouched and still
 serve the course editor.
+
+The voice assistant lives in the same service and shares this guard, which is why
+its per-turn cost matters here:
+
+| Method | Path | Groq quota | Purpose |
+|---|---|---|---|
+| GET | `/speech/status` | no | Whether Whisper and Piper are available |
+| POST | `/speech/transcribe` | no | Audio → a validated transcript (422 if unusable) |
+| POST | `/speech/synthesize` | no | Text → WAV from the local Piper voice |
+| POST | `/assistant/chat` | **yes** | One turn, grounded in a course when `courseId` is given; `pace=False` |
 
 ### Budget arithmetic
 
@@ -208,6 +220,7 @@ router. Mutations additionally require `owner` or `admin` institution role.
 | POST | `/documents/:id/reingest` | Requeue |
 | GET | `/graph` | `?courseId=&documentId=&limit=` |
 | GET | `/nodes/:id` | Concept + provenance + neighbours |
+| GET | `/edges` | Flat edge list, capped at 2000 |
 | GET | `/search` | `?q=` → vector search |
 | GET | `/merge-candidates` | Review queue |
 | POST | `/merge-candidates/:id/merge` | Accept |
@@ -310,10 +323,10 @@ bounds cost instead.
 7. **The legacy per-course graph still exists.** `Course.knowledgeGraph` and the
    `/ai/graph` button are untouched. Migrating those into the new collections
    would be a separate change.
-8. **`GROQ_FALLBACK_MODEL` is misconfigured** in `services/ai/.env` and
-   `deploy/deploy-live.js` — it is missing the `openai/` prefix, so the fallback
-   model 404s. The graph pipeline depends on the primary model only until this is
-   fixed.
+8. **Admin knowledge routes are narrower than the institution ones.** The admin
+   router has no `/graph`, `/nodes/:id` or `/edges`; it reads the pool through
+   `/pool` and `/pool/nodes/:id`, and adds `/search` and `/stats`. That is
+   intentional — an operator reads the canonical pool, not a tenant's graph.
 
 ---
 
