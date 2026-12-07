@@ -1,3 +1,24 @@
+/**
+ * @file Self-service billing: plans, checkout, invoices, institution signup.
+ *
+ * Backs the student premium page, the institution billing page and the public
+ * pricing page, so it mixes authenticated and public calls in one module.
+ *
+ * @remarks
+ * **Checkout has two shapes and the caller must handle both.**
+ * `startCheckout(planId, "stripe")` returns a hosted URL the browser must be sent
+ * to; `startCheckout(planId, "crypto")` returns an intent the page polls with
+ * `confirmPayment` until `settled` is true. There is no crypto webhook, so that
+ * polling is the only way a crypto purchase completes.
+ *
+ * `confirmStripeCheckout` is the return-URL path: the success redirect carries
+ * `?session_id=…`, which is exchanged here. It is a fallback for the webhook, not
+ * a duplicate of it — the webhook may arrive first, and both are idempotent.
+ *
+ * `fetchPlans(audience)` is unauthenticated on purpose so `pages/Pricing.jsx` can
+ * render live prices. `registerInstitution` is the one write that starts a session
+ * rather than requiring one.
+ */
 import { api } from "./auth"
 
 /** The whole billing state of the signed-in account. */

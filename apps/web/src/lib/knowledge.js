@@ -1,3 +1,23 @@
+/**
+ * @file Knowledge-graph data access, built once per scope.
+ *
+ * `createKnowledgeApi(base)` returns the shared surface — documents, graph,
+ * concept detail, search, the merge queue and stats — and is instantiated twice:
+ *
+ * - `institutionKnowledge` at `/api/institutions/knowledge`, scoped by the
+ *   server to the caller's own tenant
+ * - `adminKnowledge` at `/api/admin/knowledge`, **plus** `pool`, `poolNode` and
+ *   `corroboration`, which are cross-tenant and admin-only
+ *
+ * @remarks
+ * Uploads go through `FormData` with `headers: {}` — a JSON content type would
+ * break the multipart boundary — and the response distinguishes a fresh document
+ * (`202`) from a duplicate of one already ingested (`200`), which the console
+ * reports rather than hiding.
+ *
+ * Deleting is server-ordered (vectors, then orphaned concepts, then chunks, then
+ * the document), so this module only has to call it once.
+ */
 import { api } from "./auth"
 
 const qs = (params) => {

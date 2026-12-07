@@ -1,12 +1,26 @@
-import { api } from "./auth"
-
 /**
- * Voice assistant client.
+ * @file The browser half of the voice assistant.
  *
- * Recording and playback live in the browser; the server owns Whisper, Groq and
- * Piper. This module wraps both halves so a page never touches the microphone or
- * the AI service directly.
+ * Recording and playback live here; Whisper, Groq and Piper live on the server.
+ * This module wraps both halves so a page never touches the microphone or the AI
+ * service directly, and the model key never reaches the bundle.
+ *
+ * @remarks
+ * **`createRecorder` stops on silence, not on a timer.** It samples RMS level
+ * against `silenceThreshold` (default 0.02) and ends the take after `silenceMs`
+ * (800ms) of quiet, with a `minSpeechMs` floor so a cough does not submit and a
+ * `maxMs` ceiling so a stuck mic cannot stream forever. `onLevel` drives the
+ * waveform in the UI; `onSpeechEnd` hands back the blob.
+ *
+ * **`speak` and `speakLocally` are two different voices.** `speak` fetches a WAV
+ * rendered by the server's Piper model; `speakLocally` uses `speechSynthesis`.
+ * The server answers 503 when Piper is unavailable, and the caller is expected to
+ * fall back rather than going silent.
+ *
+ * `fetchAssistantStatus` always answers 200 — the server degrades rather than
+ * failing — so a missing model shows up as a disabled mic, not a broken panel.
  */
+import { api } from "./auth"
 
 export function fetchAssistantStatus() {
   return api("/api/institutions/assistant/status")

@@ -1,3 +1,26 @@
+/**
+ * @file Course data access for all three surfaces, plus two factories.
+ *
+ * @remarks
+ * The same API shapes serve the public catalogue, the operator console and the
+ * institution workspace, and the only difference between the last two is the base
+ * path. So rather than duplicating six CRUD functions, this exports:
+ *
+ * - the public reads: `fetchDictionary`, `fetchCourseDetail`
+ * - the admin CRUD: `/api/admin/courses`
+ * - the institution CRUD: `/api/institutions/modules`
+ * - `courseAi(base)` → `{describe, lesson, quiz, graph}`, mounted under the same
+ *   base so `/api/admin/courses/:id/ai/lesson` and
+ *   `/api/institutions/modules/:id/ai/lesson` come from one definition
+ * - `courseStructure(base)` → section and lesson editing, likewise
+ *
+ * `graph` is the only AI call that persists — see `apps/api/src/lib/aiCourse.js`.
+ * The other three return drafts the editor decides to apply.
+ *
+ * `adminExtractFile` and `institutionExtractFile` upload `FormData` and therefore
+ * pass `headers: {}`: setting a JSON content type would break the multipart
+ * boundary.
+ */
 import { api } from "./auth"
 
 const qs = (params) => {

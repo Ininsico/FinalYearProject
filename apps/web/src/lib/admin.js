@@ -1,3 +1,23 @@
+/**
+ * @file Operator console data access.
+ *
+ * Every admin screen goes through this module: users, plans, institutions,
+ * subscriptions, payments and the audit trail. Paths are `/api/admin/*`.
+ *
+ * @remarks
+ * These calls authenticate with the admin cookie pair if it exists and with a
+ * normal admin session otherwise — the server accepts either, so this module
+ * never has to know which one the operator signed in with.
+ *
+ * `qs()` builds query strings and drops empty values, so a screen can pass its
+ * whole filter state without checking each field. Searching is server-side;
+ * nothing here filters a list in the browser.
+ *
+ * The shapes returned are the console's, not the self-service ones:
+ * `fetchSubscription` includes the account card, its payment intents and its
+ * audit trail, and `fetchStripePayments` answers readiness flags even when Stripe
+ * is unconfigured so the page can explain itself.
+ */
 import { api } from "./auth"
 
 const qs = (params) => {

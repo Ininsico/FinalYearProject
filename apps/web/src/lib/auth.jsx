@@ -1,3 +1,30 @@
+/**
+ * @file Session state and the HTTP client every authenticated call uses.
+ *
+ * @remarks
+ * **`api()` is a small fetch wrapper with one trick**: on a `401` it rotates the
+ * session once, then replays the original call. That is what lets the UI ignore
+ * the 15-minute access-token lifetime entirely — a request that happens to land
+ * after expiry succeeds anyway instead of bouncing the user to the sign-in page.
+ *
+ * Rotation is deduplicated (`refreshInFlight`) because several components mount
+ * at once; without it, one page load could fire a dozen concurrent refreshes and
+ * rotate the refresh token eleven times too many.
+ *
+ * `NO_RETRY` is the important exception. Credential submissions must never be
+ * retried: a wrong password should read as a wrong password, not as "your session
+ * expired" after a silent refresh, and a replay of signup could create a second
+ * account attempt on a different error path.
+ *
+ * **The session is kept warm in the background.** While a user exists, a timer
+ * rotates ahead of expiry every ten minutes and on focus/visibility change, so a
+ * tab that sat idle overnight resumes without a visible sign-in.
+ *
+ * `AuthProvider` owns `{user, loading}` and the four verbs; every screen reads
+ * them through `useAuth()`. `HOME_FOR_ROLE` is the single mapping from a role to
+ * its console, used by routing, the navbar and every guard — so a new role only
+ * needs adding in one place.
+ */
 import { createContext, useCallback, useContext, useEffect, useState } from "react"
 
 const AuthContext = createContext(null)
