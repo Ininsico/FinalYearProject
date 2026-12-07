@@ -1,0 +1,5467 @@
+openapi: 3.1.0
+
+info:
+  title: Fablet API
+  version: 1.0.0
+  summary: HTTP contract for the Fablet academy backend.
+  description: |
+    The Fablet API serves three audiences that share one user store:
+
+    | Surface | Prefix | Who calls it |
+    | --- | --- | --- |
+    | Public catalogue and auth | `/api/auth`, `/api/dictionary`, `/api/news` | Marketing site, sign-in, student dashboard |
+    | Institution workspace | `/api/institutions` | The B2B console: members, course modules, knowledge graph, voice assistant |
+    | Operator console | `/api/admin` | Superadmins: users, plans, subscriptions, payments, audit |
+
+    ## Authentication
+
+    Sessions are **httpOnly cookies**, never bearer headers. `POST /api/auth/login`
+    sets:
+
+    - `access_token` — signed JWT, `role` claim, 15 minute default TTL
+    - `refresh_token` — signed JWT, sha256-hashed at rest, 7 day default TTL
+
+    The browser never reads these cookies; every call is made with
+    `credentials: 'include'`. An expired access token is rotated by the client on
+    a `401` via `POST /api/auth/refresh`, then the original call is replayed.
+
+    Admin routes accept either the dedicated admin cookie pair
+    (`admin_access_token` / `admin_refresh_token`, issued by
+    `POST /api/admin/login`) or a normal session whose `role` claim is `admin`.
+
+    ## Billing account
+
+    Entitlements hang off an **account**, not a user:
+
+    - `user:<id>` — a student, billed individually
+    - `institution:<id>` — an institution, billed as a whole
+
+    Routes that serve billing call `resolveAccount` and expose the account as
+    `{ type, id }`. A feature gate answers `402 upgrade_required` with the
+    entitlements that were evaluated, so the client can render an upgrade prompt
+    without guessing.
+
+    ## Error shape
+
+    Every error is `{ "error": "<human readable>" }`. Validation errors raised by
+    zod return the first issue's message. Status codes are used consistently:
+
+    | Status | Meaning |
+    | --- | --- |
+    | 400 | Malformed body or query |
+    | 401 | No session, or an expired one |
+    | 402 | The plan does not include this feature (upgrade required) |
+    | 403 | Authenticated but the wrong role, or email not yet verified |
+    | 404 | Resource missing, or not owned by the caller |
+    | 409 | Conflict — duplicate email, a payment already in flight, a Stripe-managed subscription |
+    | 429 | Rate limit or a daily AI budget |
+    | 502 | An upstream (AI service, Stripe, Binance, mail gateway) failed |
+    | 503 | The integration is not configured on this deployment |
+
+  contact:
+    name: Fablet
+    url: https://fablet.artdevelopers.site
+  license:
+    name: All rights reserved
+    identifier: LicenseRef-Proprietary
+
+servers:
+  - url: http://localhost:4000
+    description: Local development (the Vite dev server proxies `/api` here)
+  - url: https://fablet.artdevelopers.site
+    description: Production, behind nginx
+
+tags:
+  - name: Auth
+    description: Signup, login, session rotation, email verification and reset.
+  - name: SSO
+    description: Fablet ID — first-party single sign-on for artdevelopers.site apps.
+  - name: Catalogue
+    description: The public course dictionary.
+  - name: Students
+    description: A signed-in student's own progress and quiz attempts.
+  - name: News
+    description: Fablet newsletter posts.
+  - name: Billing
+    description: Plans, crypto payment intents, Stripe checkout and the billing portal.
+  - name: Premium
+    description: Entitlement-gated features (agentic orchestration, the video agent).
+  - name: Institutions
+    description: B2B onboarding, members, and course modules.
+  - name: Knowledge
+    description: Document ingestion, the concept graph, and merge review.
+  - name: Assistant
+    description: The instructor voice assistant (transcribe, chat, speak).
+  - name: Admin
+    description: Operator console — users, plans, subscriptions, payments, audit.
+  - name: Platform
+    description: Health, the contact form and shared session reads.
+
+security:
+  - cookieAuth: []
+  - adminCookieAuth: []
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: access_token
+      description: |
+        Issued by `POST /api/auth/login` (or `POST /api/institutions/register`).
+        HttpOnly, 15 minute TTL by default. The client rotates it through
+        `POST /api/auth/refresh`; it never reads the value.
+    adminCookieAuth:
+      type: apiKey
+      in: cookie
+      name: admin_access_token
+      description: |
+        Issued by `POST /api/admin/login`. Accepted on `/api/admin/*` in place of
+        a normal session. An ordinary session belonging to an `admin` user is
+        also accepted, so one sign-in reaches both the app and the console.
+    ssoClientSecret:
+      type: apiKey
+      in: header
+      name: client_secret
+      description: |
+        The Fablet ID client secret. Supplied in the request body of
+        `POST /api/auth/sso/token`, compared in constant time against
+        `SSO_CLIENT_SECRET`.
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: A MongoDB ObjectId.
+    CourseId:
+      name: courseId
+      in: path
+      required: true
+      schema:
+        type: string
+      description: A course ObjectId.
+    SectionIndex:
+      name: si
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 0
+      description: Zero-based index of the section inside `course.curriculum`.
+    LessonIndex:
+      name: li
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 0
+      description: Zero-based index of the lesson inside the section.
+    AccountId:
+      name: accountId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^(user|institution):[a-f0-9]{24}$'
+      description: A billing account key, e.g. `user:65f1…` or `institution:65f1…`.
+    Page:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  responses:
+    BadRequest:
+      description: The request body or query failed validation.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: No usable session.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Authenticated but not allowed (wrong role, or email unverified).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: The resource does not exist or is not owned by the caller.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: A conflicting resource already exists.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooManyRequests:
+      description: A rate limit or a daily AI budget was reached.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            budget:
+              value:
+                error: Daily AI limit reached (60 calls). Try again tomorrow.
+    UpgradeRequired:
+      description: The account's plan does not include the requested feature.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/UpgradeRequired'
+    UpstreamFailure:
+      description: An upstream service (AI service, Stripe, Binance, mail) failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotImplementedHere:
+      description: The integration is not configured on this deployment.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Human readable, safe to show a user.
+
+    UpgradeRequired:
+      type: object
+      required: [error, code]
+      description: |
+        Returned by `requireFeature` when the account's plan does not include the
+        feature. `entitlements` describes what was evaluated, so the client can
+        render the upgrade prompt without a second request.
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+          const: upgrade_required
+        feature:
+          type: string
+          enum: [orchestration, video]
+        entitlements:
+          type: object
+          properties:
+            live:
+              type: boolean
+            planId:
+              type: string
+            features:
+              type: array
+              items:
+                type: string
+
+    PublicUser:
+      type: object
+      description: |
+        The shape `User.toPublicJSON()` returns. Never includes the password hash,
+        the refresh-token set, or Stripe identifiers.
+      required: [id, name, email, role]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [student, institution, admin]
+        institutionId:
+          type: string
+          nullable: true
+        institutionRole:
+          type: string
+          nullable: true
+          enum: [owner, admin, member]
+        planId:
+          type: string
+          nullable: true
+        avatarUrl:
+          type: string
+          nullable: true
+
+    CourseLesson:
+      type: object
+      required: [id, title, type]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        type:
+          type: string
+          enum: [video, reading, exercise, quiz, assignment, project, live]
+        durationMinutes:
+          type: number
+        videoUrl:
+          type: string
+        content:
+          type: string
+          description: Markdown. The web client renders it with a dependency-free renderer.
+        quiz:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuizQuestion'
+
+    QuizQuestion:
+      type: object
+      required: [type, prompt]
+      properties:
+        type:
+          type: string
+          enum: [mcq, truefalse, fillblank, match]
+        prompt:
+          type: string
+        options:
+          type: array
+          items:
+            type: string
+          description: Used by `mcq` and `truefalse` (always `["True","False"]`).
+        answerIndex:
+          type: integer
+          description: Used by `mcq` and `truefalse`.
+        answer:
+          type: string
+          description: Used by `fillblank`.
+        pairs:
+          type: array
+          description: Used by `match`.
+          items:
+            type: object
+            properties:
+              left:
+                type: string
+              right:
+                type: string
+
+    CourseSection:
+      type: object
+      required: [id, title]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        summary:
+          type: string
+        lessons:
+          type: array
+          items:
+            $ref: '#/components/schemas/CourseLesson'
+
+    Course:
+      type: object
+      description: |
+        A course. Fablet's own courses have `institutionId: null` and are always
+        free — `serializeCourse` forces `premium` to false for them regardless of
+        what is stored.
+      required: [id, title, subject, level, lessons, curriculum]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        subject:
+          type: string
+        summary:
+          type: string
+        description:
+          type: string
+        level:
+          type: string
+          enum: [beginner, intermediate, advanced]
+        topics:
+          type: array
+          items:
+            type: string
+        lessons:
+          type: integer
+          description: Declared lesson count for the catalogue card, not the curriculum length.
+        premium:
+          type: boolean
+        sponsored:
+          type: boolean
+        outcomes:
+          type: array
+          items:
+            type: string
+        curriculum:
+          type: array
+          items:
+            $ref: '#/components/schemas/CourseSection'
+        status:
+          type: string
+          enum: [draft, published]
+        publishedAt:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+        sections:
+          type: integer
+          description: Present on list responses only (`courseStats`).
+        curriculumLessons:
+          type: integer
+          description: Present on list responses only (`courseStats`).
+        minutes:
+          type: number
+          description: Present on list responses only (`courseStats`).
+        institution:
+          type: object
+          nullable: true
+          description: Present on dictionary responses only.
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            domain:
+              type: string
+        institutionName:
+          type: string
+          nullable: true
+          description: Present on admin list responses only.
+        knowledge:
+          type: array
+          description: Only with `includeKnowledge`. Retrieval sources for the AI pipeline.
+          items:
+            type: object
+            properties:
+              title:
+                type: string
+              text:
+                type: string
+        knowledgeGraph:
+          $ref: '#/components/schemas/KnowledgeGraph'
+
+    KnowledgeGraph:
+      type: object
+      description: |
+        The concept graph persisted on a course. Node `id`s are assigned by the
+        backend, not the model, so the same concept can be merged across courses.
+      properties:
+        nodes:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              label:
+                type: string
+              summary:
+                type: string
+        edges:
+          type: array
+          items:
+            type: object
+            properties:
+              from:
+                type: string
+              to:
+                type: string
+              relation:
+                type: string
+        generatedAt:
+          type: string
+          nullable: true
+
+    CourseList:
+      type: object
+      required: [modules, total, page, pages]
+      properties:
+        modules:
+          type: array
+          description: Named `modules` for backwards compatibility with the flat course-module model.
+          items:
+            $ref: '#/components/schemas/Course'
+        total:
+          type: integer
+        page:
+          type: integer
+        pages:
+          type: integer
+        subjects:
+          type: array
+          description: Every subject in the published catalogue, sorted.
+          items:
+            type: string
+        institutions:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+        counts:
+          type: object
+          properties:
+            institution:
+              type: integer
+            fablet:
+              type: integer
+            sponsored:
+              type: integer
+
+    ProgressAttempt:
+      type: object
+      properties:
+        lessonId:
+          type: string
+        score:
+          type: integer
+        total:
+          type: integer
+        at:
+          type: string
+          format: date-time
+
+    ProgressItem:
+      type: object
+      properties:
+        courseId:
+          type: string
+        title:
+          type: string
+        subject:
+          type: string
+        level:
+          type: string
+        lessonsTotal:
+          type: integer
+        lessonsComplete:
+          type: integer
+        percent:
+          type: integer
+        minutesSpent:
+          type: number
+        quizzesTaken:
+          type: integer
+        averageScore:
+          type: integer
+          nullable: true
+        lastActivity:
+          type: string
+          format: date-time
+        completedLessons:
+          type: array
+          items:
+            type: string
+        attempts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProgressAttempt'
+
+    ProgressReport:
+      type: object
+      required: [items, summary, recentAttempts]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProgressItem'
+        summary:
+          type: object
+          properties:
+            coursesStarted:
+              type: integer
+            coursesCompleted:
+              type: integer
+            lessonsCompleted:
+              type: integer
+            minutesStudied:
+              type: number
+            quizzesTaken:
+              type: integer
+            averageScore:
+              type: integer
+              nullable: true
+        recentAttempts:
+          type: array
+          description: The six most recent attempts across all courses.
+          items:
+            type: object
+            properties:
+              courseId:
+                type: string
+              courseTitle:
+                type: string
+              score:
+                type: integer
+              total:
+                type: integer
+              percent:
+                type: integer
+              at:
+                type: string
+                format: date-time
+
+    NewsPost:
+      type: object
+      required: [id, title, body]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        tag:
+          type: string
+        body:
+          type: string
+          description: Markdown.
+        published:
+          type: boolean
+        publishedAt:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+
+    Plan:
+      type: object
+      description: |
+        A row from the editable plan catalogue. Seeded once from `config/plans.js`,
+        then owned by the database so an admin can change prices, seats and
+        features without a deploy. Prices are in USDT; card charges are USD at
+        par.
+      required: [id, name, audience, amountUsdt]
+      properties:
+        id:
+          type: string
+          enum: [student-basic, student-pro, institution-starter, institution-scale]
+        name:
+          type: string
+        audience:
+          type: string
+          enum: [student, institution]
+        amountUsdt:
+          type: number
+          description: '`0` means free: checkout is refused for it.'
+        period:
+          type: string
+          description: Free text, e.g. `per month`.
+        summary:
+          type: string
+        features:
+          type: array
+          description: Marketing copy from `highlights`.
+          items:
+            type: string
+        highlights:
+          type: array
+          description: Admin payload name for the same list.
+          items:
+            type: string
+        entitlements:
+          type: object
+          required: [seats, features]
+          properties:
+            seats:
+              type: integer
+              description: Enforced server-side when inviting institution members.
+            features:
+              type: array
+              description: The machine-checked capabilities, a subset of `orchestration` and `video`.
+              items:
+                type: string
+                enum: [orchestration, video]
+
+    Subscription:
+      type: object
+      description: |
+        One row per billing account. Created as a trial on first read for
+        institutions, and as a free active account for students. Stripe
+        identifiers are redacted before they leave the server.
+      required: [accountId, accountType, planId, status]
+      properties:
+        accountId:
+          type: string
+          example: institution:65f1a2b3c4d5e6f7a8b9c0d1
+        accountType:
+          type: string
+          enum: [user, institution]
+        planId:
+          type: string
+        planName:
+          type: string
+        amountUsdt:
+          type: number
+        status:
+          type: string
+          enum: [trialing, active, canceled, expired]
+        provider:
+          type: string
+          nullable: true
+          description: `stripe`, `crypto`, `admin`, or null for a trial/free account.
+        seats:
+          type: integer
+        currentPeriodStart:
+          type: string
+          nullable: true
+        currentPeriodEnd:
+          type: string
+          nullable: true
+        trialEndsAt:
+          type: string
+          nullable: true
+        canceledAt:
+          type: string
+          nullable: true
+        activatedAt:
+          type: string
+          nullable: true
+        lastPaymentReference:
+          type: string
+          nullable: true
+        stripeCustomer:
+          type: string
+          nullable: true
+          description: Redacted, e.g. `cus_…c0d1`.
+        stripeSubscription:
+          type: string
+          nullable: true
+        stripeStatus:
+          type: string
+          nullable: true
+        cancelAtPeriodEnd:
+          type: boolean
+        entitlements:
+          type: object
+          properties:
+            seats:
+              type: integer
+            features:
+              type: array
+              items:
+                type: string
+        features:
+          type: array
+          description: Live entitlement features, empty when the subscription is not live.
+          items:
+            type: string
+        history:
+          type: array
+          description: Newest first, capped at 100 entries.
+          items:
+            type: object
+            properties:
+              at:
+                type: string
+              action:
+                type: string
+              detail:
+                type: string
+                nullable: true
+              reference:
+                type: string
+                nullable: true
+
+    PaymentIntent:
+      type: object
+      description: |
+        A crypto payment intent. Truth about whether it was paid always comes
+        from Binance deposit history, never from the client.
+      required: [id, reference, status, expectedAmount]
+      properties:
+        id:
+          type: string
+        reference:
+          type: string
+          example: FBLT-MK2X9Q-4F1A
+        provider:
+          type: string
+          const: crypto
+        accountId:
+          type: string
+        accountType:
+          type: string
+          enum: [user, institution]
+        planId:
+          type: string
+        planName:
+          type: string
+        expectedAmount:
+          type: number
+        minAmount:
+          type: number
+          description: Lowest amount that still credits the intent (tolerance band).
+        maxAmount:
+          type: number
+        asset:
+          type: string
+          example: USDT
+        network:
+          type: string
+          example: TRX
+        address:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [awaiting_payment, confirmed, overpaid, mismatch, expired, failed]
+          description: |
+            `mismatch` means a deposit arrived but fell below `minAmount` — it can
+            still be completed. `overpaid` credits the subscription and flags the
+            difference for finance.
+        statusMessage:
+          type: string
+        matchedTotal:
+          type: number
+        createdAt:
+          type: string
+        expiresAt:
+          type: string
+          description: 60 minutes after creation.
+        confirmedAt:
+          type: string
+          nullable: true
+        consumedTxIds:
+          type: array
+          items:
+            type: string
+        demo:
+          type: boolean
+          description: True when settled by an administrator rather than a real deposit.
+
+    Invoice:
+      type: object
+      description: A crypto intent or a Stripe invoice, normalised for one table.
+      properties:
+        id:
+          type: string
+        reference:
+          type: string
+        planName:
+          type: string
+        planId:
+          type: string
+          nullable: true
+        provider:
+          type: string
+          enum: [crypto, stripe]
+        amount:
+          type: number
+        asset:
+          type: string
+        status:
+          type: string
+        createdAt:
+          type: string
+        confirmedAt:
+          type: string
+          nullable: true
+
+    BillingState:
+      type: object
+      required: [account, plans, providers, subscription]
+      properties:
+        account:
+          type: object
+          properties:
+            type:
+              type: string
+              enum: [user, institution]
+            id:
+              type: string
+        subscription:
+          $ref: '#/components/schemas/Subscription'
+        live:
+          type: boolean
+        expired:
+          type: boolean
+        reason:
+          type: string
+          nullable: true
+          description: Why the plan is not live, when `live` is false.
+        features:
+          type: array
+          items:
+            type: string
+        seats:
+          type: integer
+        allFeatures:
+          type: array
+          items:
+            type: string
+        plans:
+          type: array
+          items:
+            $ref: '#/components/schemas/Plan'
+        providers:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                enum: [stripe, crypto]
+              label:
+                type: string
+              available:
+                type: boolean
+              mode:
+                type: string
+                description: Stripe only — `live` or `test`.
+              currency:
+                type: string
+                description: Stripe only — e.g. `USD`.
+              asset:
+                type: string
+                description: Crypto only — e.g. `USDT`.
+              network:
+                type: string
+                description: Crypto only — e.g. `TRX`.
+        stripe:
+          type: object
+          properties:
+            configured:
+              type: boolean
+            webhookConfigured:
+              type: boolean
+            mode:
+              type: string
+            customer:
+              type: string
+              nullable: true
+            subscription:
+              type: string
+              nullable: true
+            status:
+              type: string
+              nullable: true
+            cancelAtPeriodEnd:
+              type: boolean
+            portalAvailable:
+              type: boolean
+        openIntent:
+          allOf:
+            - $ref: '#/components/schemas/PaymentIntent'
+          nullable: true
+        invoices:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invoice'
+
+    Institution:
+      type: object
+      required: [id, name, ownerId, seats, planId, status]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        domain:
+          type: string
+        contactEmail:
+          type: string
+        ownerId:
+          type: string
+        seats:
+          type: integer
+          description: Stored seat count. Entitlements are the live authority.
+        planId:
+          type: string
+        status:
+          type: string
+          enum: [trialing, active, canceled, suspended]
+        createdAt:
+          type: string
+        members:
+          type: integer
+          description: Admin list responses only.
+        subscription:
+          $ref: '#/components/schemas/Subscription'
+
+    CourseFields:
+      type: object
+      description: |
+        The accepted body for creating a course or module. Every field is
+        validated by `courseFieldsSchema`, and the same schema is reused (as a
+        `.partial()`) for updates.
+      required: [title, subject]
+      properties:
+        title:
+          type: string
+          minLength: 2
+          maxLength: 140
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 60
+        summary:
+          type: string
+          maxLength: 600
+        description:
+          type: string
+          maxLength: 6000
+        level:
+          type: string
+          enum: [beginner, intermediate, advanced]
+        topics:
+          type: array
+          maxItems: 15
+          items:
+            type: string
+            maxLength: 40
+        lessons:
+          type: integer
+          minimum: 1
+          maximum: 500
+        premium:
+          type: boolean
+          description: Ignored for Fablet's own courses, which are always free.
+        sponsored:
+          type: boolean
+        outcomes:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            maxLength: 200
+        curriculum:
+          type: array
+          maxItems: 30
+          items:
+            type: object
+            required: [title]
+            properties:
+              title:
+                type: string
+                minLength: 1
+                maxLength: 160
+              summary:
+                type: string
+                maxLength: 400
+              lessons:
+                type: array
+                maxItems: 50
+                items:
+                  $ref: '#/components/schemas/LessonFields'
+        knowledge:
+          type: array
+          maxItems: 20
+          description: Retrieval sources for the AI pipeline.
+          items:
+            type: object
+            properties:
+              title:
+                type: string
+                maxLength: 160
+              text:
+                type: string
+                maxLength: 20000
+
+    LessonFields:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        type:
+          type: string
+          enum: [video, reading, exercise, quiz, assignment, project, live]
+        durationMinutes:
+          type: number
+          minimum: 0
+          maximum: 10000
+        videoUrl:
+          type: string
+          maxLength: 500
+        content:
+          type: string
+          maxLength: 8000
+        quiz:
+          type: array
+          maxItems: 30
+          items:
+            $ref: '#/components/schemas/QuizQuestion'
+
+    ExtractResult:
+      type: object
+      description: |
+        Output of the AI service's extraction pipeline. PDFs yield one block per
+        page; every other format yields a single block covering the whole text.
+      required: [text, kind, blocks]
+      properties:
+        title:
+          type: string
+        text:
+          type: string
+        kind:
+          type: string
+          enum: [pdf, image, docx, text]
+        pages:
+          type: integer
+          description: PDF only.
+        blocks:
+          type: array
+          description: Character spans so a chunk can be mapped back to a page.
+          items:
+            type: object
+            properties:
+              page:
+                type: integer
+                nullable: true
+              charStart:
+                type: integer
+              charEnd:
+                type: integer
+
+    KnowledgeDocument:
+      type: object
+      required: [id, title, status, shareState]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        filename:
+          type: string
+        mimeType:
+          type: string
+        sizeBytes:
+          type: integer
+        kind:
+          type: string
+        charCount:
+          type: integer
+        pageCount:
+          type: integer
+        status:
+          type: string
+          enum: [queued, extracting, chunking, indexing, graphing, merging, ready, failed]
+          description: |
+            Written before each stage runs, so a crash leaves the last stage
+            visible instead of a silent stall. A job stuck in a working stage
+            past `KNOWLEDGE_STALE_MINUTES` is requeued by the worker.
+        shareState:
+          type: string
+          enum: [private, pooled]
+        attempts:
+          type: integer
+        maxAttempts:
+          type: integer
+        chunkCount:
+          type: integer
+        nodeCount:
+          type: integer
+        edgeCount:
+          type: integer
+        institutionId:
+          type: string
+          nullable: true
+        courseId:
+          type: string
+          nullable: true
+        institutionName:
+          type: string
+          description: Admin responses only.
+        job:
+          type: object
+          properties:
+            stage:
+              type: string
+              nullable: true
+            startedAt:
+              type: string
+              nullable: true
+            finishedAt:
+              type: string
+              nullable: true
+            error:
+              type: string
+              nullable: true
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+        text:
+          type: string
+          description: Only on detail responses.
+        blocks:
+          type: array
+          description: Only on detail responses.
+          items:
+            type: object
+
+    KnowledgeChunk:
+      type: object
+      properties:
+        id:
+          type: string
+        key:
+          type: string
+          description: '`<documentId>-<order>`, also the vector-store id.'
+        order:
+          type: integer
+        page:
+          type: integer
+          nullable: true
+        charStart:
+          type: integer
+        charEnd:
+          type: integer
+        text:
+          type: string
+
+    GraphNodeSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        summary:
+          type: string
+        sourceCount:
+          type: integer
+        documentIds:
+          type: array
+          items:
+            type: string
+        canonicalId:
+          type: string
+          nullable: true
+          description: Set when this concept has been projected into the shared pool.
+
+    GraphEdge:
+      type: object
+      properties:
+        id:
+          type: string
+        from:
+          type: string
+        to:
+          type: string
+        relation:
+          type: string
+        weight:
+          type: integer
+          description: Incremented when a fold collapses duplicate edges.
+
+    GraphView:
+      type: object
+      required: [nodes, edges]
+      properties:
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/GraphNodeSummary'
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/GraphEdge'
+        truncated:
+          type: boolean
+          description: True when the node limit was hit.
+
+    GraphNodeDetail:
+      type: object
+      description: A concept with its provenance — the explainability surface.
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        summary:
+          type: string
+        documentIds:
+          type: array
+          items:
+            type: string
+        courseIds:
+          type: array
+          items:
+            type: string
+        sourceCount:
+          type: integer
+        sources:
+          type: array
+          items:
+            type: object
+            properties:
+              chunkId:
+                type: string
+                nullable: true
+              documentId:
+                type: string
+                nullable: true
+              documentTitle:
+                type: string
+                nullable: true
+              page:
+                type: integer
+                nullable: true
+              snippet:
+                type: string
+        edges:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              from:
+                type: string
+              to:
+                type: string
+              relation:
+                type: string
+              weight:
+                type: integer
+              direction:
+                type: string
+                enum: [in, out]
+        neighbours:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              label:
+                type: string
+              summary:
+                type: string
+              sourceCount:
+                type: integer
+
+    MergeCandidate:
+      type: object
+      description: |
+        Two concepts that might be the same thing. Scored by the model when it is
+        reachable, otherwise by the lexical pre-score. Never auto-merged below
+        `KNOWLEDGE_AUTO_MERGE`.
+      properties:
+        id:
+          type: string
+        aId:
+          type: string
+        bId:
+          type: string
+        aLabel:
+          type: string
+        bLabel:
+          type: string
+        score:
+          type: number
+        method:
+          type: string
+          enum: [llm, token]
+        status:
+          type: string
+          enum: [pending, merged, rejected]
+        reviewedAt:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+
+    AdminUser:
+      type: object
+      description: The operator-list shape of a user. Slightly wider than `PublicUser` — it includes verification and timestamps.
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [student, institution, admin]
+        isVerified:
+          type: boolean
+        institutionId:
+          type: string
+          nullable: true
+        institutionRole:
+          type: string
+          nullable: true
+          enum: [owner, admin, member]
+        planId:
+          type: string
+          nullable: true
+        avatarUrl:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+
+    AdminSubscription:
+      description: |
+        A subscription as the operator list renders it — subscription fields
+        plus the resolved account summary, so a row can show a name without a
+        second request.
+      allOf:
+        - $ref: '#/components/schemas/Subscription'
+        - type: object
+          properties:
+            account:
+              type: object
+              nullable: true
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                role:
+                  type: string
+                status:
+                  type: string
+
+    AuditEvent:
+      type: object
+      description: |
+        Append-only. `recordAudit` is the only writer, and it swallows its own
+        errors so auditing can never break the request it is describing.
+      properties:
+        id:
+          type: string
+        actorId:
+          type: string
+          nullable: true
+        actorEmail:
+          type: string
+          nullable: true
+        action:
+          type: string
+          description: A dotted key, e.g. `subscription.activated_by_admin`.
+        targetType:
+          type: string
+          nullable: true
+        targetId:
+          type: string
+          nullable: true
+        before:
+          type: object
+          nullable: true
+        after:
+          type: object
+          nullable: true
+        at:
+          type: string
+
+paths:
+  # --- Platform --------------------------------------------------------------
+  /health:
+    get:
+      operationId: health
+      summary: Liveness probe
+      description: Used by the VM deploy script to wait for the API to come up.
+      tags: [Platform]
+      security: []
+      responses:
+        '200':
+          description: The process is up. Does not imply Mongo is connected.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+
+  /api/contact:
+    post:
+      operationId: submitContact
+      summary: Public contact form
+      description: |
+        Emails the enquiry to `CONTACT_INBOX` through the self-hosted mail
+        gateway. Throttled to 10 requests per 15 minutes per IP.
+      tags: [Platform]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, message]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                email:
+                  type: string
+                  format: email
+                message:
+                  type: string
+                  minLength: 1
+                  maxLength: 5000
+      responses:
+        '200':
+          description: The message was handed to the mail gateway.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+
+  # --- Auth ------------------------------------------------------------------
+  /api/auth/signup:
+    post:
+      operationId: signup
+      summary: Create a student account
+      description: |
+        Creates the user **unverified** and sends an activation email. No session
+        is issued — the user must click the link, then sign in with their
+        password. Admin accounts are provisioned out of band and start verified.
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password, confirm]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 200
+                confirm:
+                  type: string
+                  minLength: 8
+                  maxLength: 200
+                  description: Must equal `password`.
+      responses:
+        '201':
+          description: Account created; verification required.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [needsVerification, email]
+                properties:
+                  needsVerification:
+                    type: boolean
+                    const: true
+                  email:
+                    type: string
+                  message:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/auth/login:
+    post:
+      operationId: login
+      summary: Sign in
+      description: |
+        Sets `access_token` and `refresh_token` cookies. Throttled: 30 attempts
+        per 15 minutes in production, 1000 in development. Reads are never
+        throttled, so session restore can't lock the app out.
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 1
+      responses:
+        '200':
+          description: Session established.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+              description: Sets `access_token` (path `/`) and `refresh_token` (path `/api/auth`).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user:
+                    $ref: '#/components/schemas/PublicUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The email has not been verified yet.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  needsVerification:
+                    type: boolean
+                  email:
+                    type: string
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/auth/refresh:
+    post:
+      operationId: refreshSession
+      summary: Rotate the session
+      description: |
+        Consumes the `refresh_token` cookie and issues a new access/refresh pair.
+        Tokens are single-use: presenting an already-rotated token revokes every
+        session for that user.
+      tags: [Auth]
+      security: []
+      responses:
+        '200':
+          description: Rotated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  user:
+                    $ref: '#/components/schemas/PublicUser'
+        '401':
+          description: No usable refresh cookie.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/auth/logout:
+    post:
+      operationId: logout
+      summary: Sign out
+      description: Removes this machine's refresh token from the user's valid set and clears both cookies.
+      tags: [Auth]
+      security: []
+      responses:
+        '200':
+          description: Cookies cleared. Idempotent.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+
+  /api/auth/me:
+    get:
+      operationId: currentUser
+      summary: Session restore
+      description: |
+        A valid access token wins; otherwise the refresh cookie silently rotates
+        the session in place, so an expired 15-minute access token never reads as
+        "logged out".
+      tags: [Platform, Auth]
+      security: []
+      responses:
+        '200':
+          description: The signed-in user.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user:
+                    $ref: '#/components/schemas/PublicUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/auth/demo-identities:
+    get:
+      operationId: demoIdentities
+      summary: Demo sign-in buttons
+      description: |
+        Returns the one-identity-per-role demo accounts, **including the demo
+        password**, only when `INSTANT_LOGIN=true`. Empty otherwise, so this is
+        safe to expose.
+      tags: [Auth]
+      security: []
+      responses:
+        '200':
+          description: The demo identities (possibly none).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, identities]
+                properties:
+                  enabled:
+                    type: boolean
+                  identities:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        role:
+                          type: string
+                          enum: [student, institution, admin]
+                        label:
+                          type: string
+                        name:
+                          type: string
+                        email:
+                          type: string
+                        summary:
+                          type: string
+                        password:
+                          type: string
+
+  /api/auth/forgot-password:
+    post:
+      operationId: forgotPassword
+      summary: Request a password reset link
+      description: |
+        Always returns the same response, whether or not the address exists, so
+        the endpoint cannot be used for account enumeration.
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  message:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/auth/reset-password:
+    post:
+      operationId: resetPassword
+      summary: Set a new password with a reset token
+      description: |
+        Invalidates **every** existing session for the user, so a stolen refresh
+        token cannot outlive the reset.
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password, confirm]
+              properties:
+                token:
+                  type: string
+                  description: The `token` query parameter from the reset email.
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 200
+                confirm:
+                  type: string
+                  minLength: 8
+                  maxLength: 200
+      responses:
+        '200':
+          description: Password replaced.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          description: Invalid body, or an invalid/expired token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/auth/verify-email:
+    post:
+      operationId: verifyEmail
+      summary: Activate an account
+      description: |
+        Marks the account verified. Idempotent — a second click reports
+        `alreadyVerified` instead of failing. No session is issued.
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  description: The `token` query parameter from the activation email.
+      responses:
+        '200':
+          description: Activated, or already activated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  alreadyVerified:
+                    type: boolean
+        '400':
+          description: Invalid or expired activation link.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/auth/resend-verification:
+    post:
+      operationId: resendVerification
+      summary: Resend the activation email
+      description: Generic response whether or not the address exists and is unverified.
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  message:
+                    type: string
+
+  /api/auth/profile:
+    patch:
+      operationId: updateProfile
+      summary: Rename the signed-in user
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+      responses:
+        '200':
+          description: Updated profile.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/PublicUser'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/auth/avatar:
+    post:
+      operationId: uploadAvatar
+      summary: Upload a profile picture
+      description: |
+        Stored on Cloudinary, keyed `fablet/avatars/user-<id>` with overwrite so
+        replacing a picture never orphans an asset. Face-cropped to 512×512.
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [avatar]
+              properties:
+                avatar:
+                  type: string
+                  format: binary
+                  description: PNG, JPEG or WebP, at most 5 MB.
+      responses:
+        '200':
+          description: Uploaded.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/PublicUser'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+        '503':
+          $ref: '#/components/responses/NotImplementedHere'
+    delete:
+      operationId: removeAvatar
+      summary: Remove the profile picture
+      description: Deletes the Cloudinary asset, then clears both stored fields. Best-effort on the remote delete.
+      tags: [Auth]
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/PublicUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/auth/change-password:
+    post:
+      operationId: changePassword
+      summary: Change the password while signed in
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword, confirm]
+              properties:
+                currentPassword:
+                  type: string
+                  minLength: 1
+                newPassword:
+                  type: string
+                  minLength: 8
+                  maxLength: 200
+                confirm:
+                  type: string
+                  minLength: 8
+                  maxLength: 200
+      responses:
+        '200':
+          description: Password replaced.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          description: Invalid body, or the current password is wrong.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # --- Fablet ID SSO ---------------------------------------------------------
+  /api/auth/sso/authorize:
+    get:
+      operationId: ssoAuthorize
+      summary: Start a Fablet ID sign-in
+      description: |
+        Browser hand-off. If the browser already has a Fablet session this mints a
+        single-use, 2-minute code and redirects to the client's `redirect_uri`
+        with `?code=…&state=…`. Otherwise it redirects to the Fablet sign-in page
+        with a relative `next` path so the flow can only return to this origin.
+      tags: [SSO]
+      security: []
+      parameters:
+        - name: client_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: redirect_uri
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uri
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect to the sign-in page or to the client's `redirect_uri`.
+          headers:
+            Location:
+              schema:
+                type: string
+        '400':
+          description: Unknown client, or a `redirect_uri` that does not match the configured one.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/NotImplementedHere'
+
+  /api/auth/sso/token:
+    post:
+      operationId: ssoExchangeToken
+      summary: Exchange an authorization code
+      description: |
+        Server-to-server. The client secret is compared in constant time and the
+        code is consumed atomically, so two concurrent exchanges can never both
+        succeed.
+      tags: [SSO]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, client_id, client_secret, redirect_uri]
+              properties:
+                code:
+                  type: string
+                  minLength: 16
+                client_id:
+                  type: string
+                client_secret:
+                  type: string
+                redirect_uri:
+                  type: string
+                  format: uri
+      responses:
+        '200':
+          description: The Fablet profile behind the code.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user:
+                    $ref: '#/components/schemas/PublicUser'
+        '400':
+          description: Invalid body, or an invalid/expired/reused code.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid client credentials.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/NotImplementedHere'
+
+  # --- Student progress ------------------------------------------------------
+  /api/students/progress:
+    get:
+      operationId: listMyProgress
+      summary: My progress across every course
+      description: |
+        Joins each progress record with the course curriculum so the dashboard
+        gets percentages, minutes and scores in one round trip. Courses that are
+        no longer published are skipped.
+      tags: [Students]
+      responses:
+        '200':
+          description: Per-course progress plus an account-wide summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgressReport'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/students/progress/lesson:
+    post:
+      operationId: setLessonComplete
+      summary: Mark a lesson complete (or undo it)
+      description: Idempotent — repeated calls set the same membership.
+      tags: [Students]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [courseId, lessonId, completed]
+              properties:
+                courseId:
+                  type: string
+                  description: Must be a valid ObjectId.
+                lessonId:
+                  type: string
+                completed:
+                  type: boolean
+      responses:
+        '200':
+          description: The new completed count.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  completedLessons:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/students/progress/quiz:
+    post:
+      operationId: recordQuizAttempt
+      summary: Record a quiz attempt
+      tags: [Students]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [courseId, lessonId, score, total]
+              properties:
+                courseId:
+                  type: string
+                lessonId:
+                  type: string
+                score:
+                  type: integer
+                  minimum: 0
+                  maximum: 200
+                total:
+                  type: integer
+                  minimum: 1
+                  maximum: 200
+      responses:
+        '200':
+          description: The new attempt count.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  attempts:
+                    type: integer
+        '400':
+          description: Invalid body, unknown course, or `score > total`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # --- Catalogue -------------------------------------------------------------
+  /api/dictionary:
+    get:
+      operationId: listCourses
+      summary: Browse the public course catalogue
+      description: |
+        Every published course, split into two shelves — courses led by an
+        institution, and courses offered by Fablet itself. Sponsored courses sort
+        first. Facets and shelf counts are computed over the whole published
+        catalogue, not the filtered slice, so the filter controls never collapse
+        to a single option.
+      tags: [Catalogue]
+      security: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Case-insensitive match over title, subject, summary and topics.
+        - name: subject
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: institutionId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: level
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [beginner, intermediate, advanced]
+        - name: source
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [institution, fablet]
+        - $ref: '#/components/parameters/Page'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 48
+            default: 12
+      responses:
+        '200':
+          description: A page of courses plus the catalogue facets.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/dictionary/{id}:
+    get:
+      operationId: getCourse
+      summary: Read one published course
+      tags: [Catalogue]
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: The full curriculum.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [course]
+                properties:
+                  course:
+                    $ref: '#/components/schemas/Course'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # --- News ------------------------------------------------------------------
+  /api/news:
+    get:
+      operationId: listNews
+      summary: The student newsletter feed
+      description: Published posts only, newest first.
+      tags: [News]
+      responses:
+        '200':
+          description: At most 50 posts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [posts]
+                properties:
+                  posts:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NewsPost'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # --- Billing ---------------------------------------------------------------
+  /api/subscriptions/plans:
+    get:
+      operationId: listPlans
+      summary: The public plan catalogue
+      description: |
+        Public on purpose: the marketing pricing page renders real prices instead
+        of hardcoded copy. Prices come from the database-backed plan store, seeded
+        once from `config/plans.js`.
+      tags: [Billing]
+      security: []
+      parameters:
+        - name: audience
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [student, institution]
+          description: Omit to return every plan.
+      responses:
+        '200':
+          description: The catalogue.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [plans]
+                properties:
+                  plans:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Plan'
+
+  /api/subscriptions:
+    get:
+      operationId: getBilling
+      summary: The whole billing state of the account
+      description: |
+        One read for the billing page: entitlements, the plan catalogue for this
+        audience, available providers, an open crypto intent, and a merged invoice
+        list (crypto intents and card invoices, newest first, capped at 25).
+      tags: [Billing]
+      responses:
+        '200':
+          description: Billing state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingState'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/subscriptions/checkout:
+    post:
+      operationId: startCheckout
+      summary: Start a paid period
+      description: |
+        With `provider: "crypto"` this opens a payment intent: the response
+        carries the deposit address, the exact expected amount and a 60 minute
+        window. With `provider: "stripe"` this returns a hosted Checkout URL, or
+        updates the existing card subscription in place.
+
+        Guards that matter:
+
+        - A free plan is rejected (`400`) — there is nothing to charge.
+        - The plan's audience must match the account type.
+        - A live card subscription blocks crypto checkout (`409`), so the same
+          period cannot be charged twice.
+        - Starting card checkout expires any waiting crypto intent.
+        - An account may only have one open intent at a time (`409`).
+      tags: [Billing]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [planId]
+              properties:
+                planId:
+                  type: string
+                provider:
+                  type: string
+                  enum: [crypto, stripe]
+                  default: crypto
+      responses:
+        '200':
+          description: An existing card subscription was updated in place (`mode: updated`).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  provider:
+                    type: string
+                  mode:
+                    type: string
+                  subscription:
+                    $ref: '#/components/schemas/Subscription'
+        '201':
+          description: |
+            Either a crypto intent (`{ intent }`) or a hosted Checkout session
+            (`{ provider, mode, url }`).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    properties:
+                      intent:
+                        $ref: '#/components/schemas/PaymentIntent'
+                  - type: object
+                    properties:
+                      provider:
+                        type: string
+                        const: stripe
+                      mode:
+                        type: string
+                        const: checkout
+                      url:
+                        type: string
+                        format: uri
+                      sessionId:
+                        type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+        '503':
+          $ref: '#/components/responses/NotImplementedHere'
+
+  /api/subscriptions/confirm:
+    post:
+      operationId: confirmCryptoPayment
+      summary: Confirm the open crypto payment
+      description: |
+        Reconciles the account's open intent against Binance deposit history. If
+        the deposit landed, the subscription is activated. Returns
+        `settled: false` while the deposit is still in flight — the client polls
+        this instead of waiting on a webhook, because there is none for crypto.
+      tags: [Billing]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                intentId:
+                  type: string
+                  description: Omit to use the account's open intent.
+      responses:
+        '200':
+          description: Reconciliation result.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [settled, intent]
+                properties:
+                  settled:
+                    type: boolean
+                  intent:
+                    $ref: '#/components/schemas/PaymentIntent'
+                  subscription:
+                    $ref: '#/components/schemas/Subscription'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/subscriptions/stripe/confirm:
+    post:
+      operationId: confirmStripeCheckout
+      summary: Confirm the Checkout Session from the success URL
+      description: |
+        Fallback for the webhook: the success redirect carries
+        `?session_id=…`, which the client exchanges here. The session must belong
+        to the caller's account (`403` otherwise).
+      tags: [Billing]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId]
+              properties:
+                sessionId:
+                  type: string
+      responses:
+        '200':
+          description: Projection result.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  settled:
+                    type: boolean
+                  subscription:
+                    $ref: '#/components/schemas/Subscription'
+                  sessionStatus:
+                    type: string
+                  paymentStatus:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+
+  /api/subscriptions/stripe/portal:
+    post:
+      operationId: openBillingPortal
+      summary: Open the hosted Stripe Billing Portal
+      description: |
+        Lets the customer change the card, view invoices, and cancel. The portal
+        is configured in the Stripe dashboard; Fablet only mints the session URL.
+      tags: [Billing]
+      responses:
+        '200':
+          description: A one-time portal URL.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url:
+                    type: string
+                    format: uri
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+        '503':
+          $ref: '#/components/responses/NotImplementedHere'
+
+  /api/subscriptions/stripe/webhook:
+    post:
+      operationId: stripeWebhook
+      summary: Stripe event delivery
+      description: |
+        **Mounted before `express.json()`** in `src/index.js`, so the raw body
+        reaches `stripe.webhooks.constructEvent` untouched. Rejects the request
+        when either the secret key or the webhook secret is unset.
+
+        Event ids are stored in `stripeevents` as an idempotency key, so a
+        duplicate delivery is acknowledged without re-applying subscription state.
+        A non-2xx tells Stripe to retry, which is why processing errors answer
+        `500`.
+
+        Handled events: `checkout.session.completed`,
+        `checkout.session.async_payment_succeeded`,
+        `customer.subscription.created|updated|deleted`,
+        `invoice.paid`, `invoice.payment_failed`,
+        `invoice.payment_action_required`, `customer.subscription.trial_will_end`.
+      tags: [Billing]
+      security: []
+      parameters:
+        - name: Stripe-Signature
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A raw Stripe event. Parsed by the signature verifier, not by zod.
+      responses:
+        '200':
+          description: Handled, or already seen (`duplicate: true`).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  received:
+                    type: boolean
+                  handled:
+                    type: boolean
+                  duplicate:
+                    type: boolean
+                  type:
+                    type: string
+        '400':
+          description: The signature did not verify.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Processing failed — Stripe will retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/NotImplementedHere'
+
+  /api/subscriptions/crypto/cancel:
+    post:
+      operationId: cancelCryptoIntent
+      summary: Abandon the waiting crypto intent
+      description: Expires the open intent so the account can switch payment methods.
+      tags: [Billing]
+      responses:
+        '200':
+          description: Expired.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  intent:
+                    $ref: '#/components/schemas/PaymentIntent'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/subscriptions/cancel:
+    post:
+      operationId: cancelSubscription
+      summary: Cancel at period end
+      description: |
+        Routes to Stripe when the subscription is card-managed, otherwise flips
+        the local row directly. Access continues until `currentPeriodEnd`.
+      tags: [Billing]
+      responses:
+        '200':
+          description: Updated subscription.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription:
+                    $ref: '#/components/schemas/Subscription'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+
+  /api/subscriptions/resume:
+    post:
+      operationId: resumeSubscription
+      summary: Undo a scheduled cancellation
+      tags: [Billing]
+      responses:
+        '200':
+          description: Updated subscription.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription:
+                    $ref: '#/components/schemas/Subscription'
+        '409':
+          description: The card subscription has already ended; start a new checkout.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+
+  # --- Premium ---------------------------------------------------------------
+  /api/premium/status:
+    get:
+      operationId: getPremiumStatus
+      summary: What premium features this account holds
+      tags: [Premium]
+      responses:
+        '200':
+          description: Entitlements without a feature gate.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  planId:
+                    type: string
+                  live:
+                    type: boolean
+                  features:
+                    type: array
+                    items:
+                      type: string
+                  defaultPlan:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/premium/orchestrate:
+    post:
+      operationId: startOrchestration
+      summary: Submit an orchestration brief
+      description: |
+        Gated on the `orchestration` feature. The orchestration engine itself is
+        not built: the value here is that the request is genuinely gated on a live
+        paid plan.
+      tags: [Premium]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [brief]
+              properties:
+                brief:
+                  type: string
+                  minLength: 3
+                  maxLength: 2000
+      responses:
+        '200':
+          description: Accepted into the queue.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted:
+                    type: boolean
+                  brief:
+                    type: string
+                  plan:
+                    type: string
+                  message:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '402':
+          $ref: '#/components/responses/UpgradeRequired'
+
+  /api/premium/video:
+    get:
+      operationId: getVideoAgent
+      summary: The AI video agent
+      description: |
+        Gated on the `video` feature. Returns `status: coming_soon` while unlocked:
+        the locked UI is honest, but access is real.
+      tags: [Premium]
+      responses:
+        '200':
+          description: Unlocked.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  feature:
+                    type: string
+                    const: video
+                  plan:
+                    type: string
+                  unlocked:
+                    type: boolean
+                  status:
+                    type: string
+                    enum: [coming_soon]
+                  message:
+                    type: string
+        '402':
+          $ref: '#/components/responses/UpgradeRequired'
+
+  # --- Institutions ----------------------------------------------------------
+  /api/institutions/register:
+    post:
+      operationId: registerInstitution
+      summary: Create an institution and its owner
+      description: |
+        The B2B onboarding route, separate from student signup. Creates the
+        institution, its owner and the trial subscription, and **issues a session
+        immediately** — B2B onboarding is gated by the subscription, not by an
+        email link, so the wizard continues straight into plan selection.
+      tags: [Institutions]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [institutionName, contactEmail, name, email, password]
+              properties:
+                institutionName:
+                  type: string
+                  minLength: 2
+                  maxLength: 140
+                domain:
+                  type: string
+                  maxLength: 120
+                contactEmail:
+                  type: string
+                  format: email
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                  description: The owner's name.
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 200
+      responses:
+        '201':
+          description: Institution created and session issued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, institution]
+                properties:
+                  user:
+                    $ref: '#/components/schemas/PublicUser'
+                  institution:
+                    $ref: '#/components/schemas/Institution'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/institutions/me:
+    get:
+      operationId: getInstitution
+      summary: The caller's institution and members
+      description: |
+        `seats.limit` comes from the live entitlements, not `Institution.seats`,
+        so a plan change takes effect without touching the document.
+      tags: [Institutions]
+      responses:
+        '200':
+          description: Institution, members and seat usage.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [institution, members, seats]
+                properties:
+                  institution:
+                    $ref: '#/components/schemas/Institution'
+                  members:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        name:
+                          type: string
+                        email:
+                          type: string
+                        institutionRole:
+                          type: string
+                          nullable: true
+                        createdAt:
+                          type: string
+                  seats:
+                    type: object
+                    properties:
+                      used:
+                        type: integer
+                      limit:
+                        type: integer
+        '404':
+          description: The caller does not belong to an institution.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      operationId: updateInstitutionProfile
+      summary: Edit the institution profile
+      description: Owners and admins only.
+      tags: [Institutions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 2
+                  maxLength: 140
+                domain:
+                  type: string
+                  maxLength: 120
+                contactEmail:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  institution:
+                    $ref: '#/components/schemas/Institution'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/institutions/members:
+    post:
+      operationId: inviteMember
+      summary: Invite a member
+      description: |
+        Seat count is enforced from entitlements here, not in the UI. If no
+        password is supplied one is generated and returned **once**, so the owner
+        can hand it over.
+      tags: [Institutions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 200
+      responses:
+        '201':
+          description: Member created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  member:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      email:
+                        type: string
+                      institutionRole:
+                        type: string
+                  password:
+                    type: string
+                    description: The generated password, returned only here.
+        '402':
+          description: Every seat is in use.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
+                    const: seat_limit
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/institutions/modules:
+    get:
+      operationId: listInstitutionModules
+      summary: The institution's course modules
+      tags: [Institutions]
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 48
+            default: 20
+      responses:
+        '200':
+          description: A page of modules.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [modules, total, page, pages]
+                properties:
+                  modules:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Course'
+                  total:
+                    type: integer
+                  page:
+                    type: integer
+                  pages:
+                    type: integer
+    post:
+      operationId: createInstitutionModule
+      summary: Create a course module
+      description: Owners and admins only. Created as a draft.
+      tags: [Institutions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CourseFields'
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  module:
+                    $ref: '#/components/schemas/Course'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/institutions/modules/{courseId}:
+    parameters:
+      - $ref: '#/components/parameters/CourseId'
+    get:
+      operationId: getInstitutionModule
+      summary: Read one module
+      description: Includes `knowledge` and `knowledgeGraph` for the editor.
+      tags: [Institutions]
+      responses:
+        '200':
+          description: The module.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  course:
+                    $ref: '#/components/schemas/Course'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: updateInstitutionModule
+      summary: Update a module
+      description: |
+        Setting `status: published` also stamps `publishedAt`. Publishing a draft
+        is what puts the module into the public dictionary.
+      tags: [Institutions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/CourseFields'
+                - type: object
+                  properties:
+                    status:
+                      type: string
+                      enum: [draft, published]
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  module:
+                    $ref: '#/components/schemas/Course'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      operationId: deleteInstitutionModule
+      summary: Delete a module
+      tags: [Institutions]
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/institutions/ai/extract:
+    post:
+      operationId: extractInstitutionUpload
+      summary: Read text out of an upload
+      description: |
+        Proxies to the AI service's `/extract`, which handles PDF, DOCX, image OCR
+        and plain text. Spends **no** LLM budget — extraction happens locally in
+        the AI service.
+      tags: [Institutions]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: PDF, DOCX, image, TXT, MD or CSV, at most 20 MB.
+      responses:
+        '200':
+          description: Extracted text plus a page map.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExtractResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+
+  /api/institutions/modules/{courseId}/ai/describe:
+    parameters:
+      - $ref: '#/components/parameters/CourseId'
+    post:
+      operationId: generateModuleDescription
+      summary: Draft a description and outcomes
+      description: |
+        Grounded in the module's `knowledge` sources via the AI service RAG store.
+        The result is **not** persisted — the editor applies it, so a draft can be
+        discarded. Consumes one call from the institution's daily budget.
+      tags: [Institutions]
+      responses:
+        '200':
+          description: A draft.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  description:
+                    type: string
+                  outcomes:
+                    type: array
+                    items:
+                      type: string
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+
+  /api/institutions/modules/{courseId}/ai/lesson:
+    parameters:
+      - $ref: '#/components/parameters/CourseId'
+    post:
+      operationId: generateModuleLesson
+      summary: Draft lesson content
+      tags: [Institutions]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sectionIndex:
+                  type: integer
+                  default: 0
+                lessonIndex:
+                  type: integer
+                  default: 0
+                instruction:
+                  type: string
+                  description: Extra direction passed straight into the prompt.
+      responses:
+        '200':
+          description: Draft markdown.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content:
+                    type: string
+        '404':
+          description: Course or lesson not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/institutions/modules/{courseId}/ai/quiz:
+    parameters:
+      - $ref: '#/components/parameters/CourseId'
+    post:
+      operationId: generateModuleQuiz
+      summary: Draft quiz questions
+      description: |
+        The AI service validates every question before returning it: `mcq` needs
+        at least two options with a clamped `answerIndex`, `truefalse` is forced to
+        `["True","False"]`, `fillblank` needs an answer, and `match` needs at least
+        two complete pairs. Malformed questions are dropped, not repaired.
+      tags: [Institutions]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sectionIndex:
+                  type: integer
+                  default: 0
+                lessonIndex:
+                  type: integer
+                  default: 0
+                types:
+                  type: array
+                  items:
+                    type: string
+                    enum: [mcq, truefalse, fillblank, match]
+      responses:
+        '200':
+          description: Questions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  quiz:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/QuizQuestion'
+        '502':
+          description: No usable questions came back.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/institutions/modules/{courseId}/ai/graph:
+    parameters:
+      - $ref: '#/components/parameters/CourseId'
+    post:
+      operationId: generateModuleGraph
+      summary: Extract and persist the module concept graph
+      description: |
+        Unlike the other AI routes, this one **writes**: the graph is stored on the
+        course under `knowledgeGraph` with a `generatedAt` stamp.
+      tags: [Institutions]
+      responses:
+        '200':
+          description: The stored graph.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  knowledgeGraph:
+                    $ref: '#/components/schemas/KnowledgeGraph'
+        '400':
+          description: The course has no knowledge sources to extract from.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/institutions/modules/{courseId}/sections:
+    parameters:
+      - $ref: '#/components/parameters/CourseId'
+    post:
+      operationId: addModuleSection
+      summary: Append a section
+      tags: [Institutions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 160
+                summary:
+                  type: string
+                  maxLength: 400
+      responses:
+        '201':
+          description: The whole course, plus the new section's index and id.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  course:
+                    $ref: '#/components/schemas/Course'
+                  sectionIndex:
+                    type: integer
+                  sectionId:
+                    type: string
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/institutions/modules/{courseId}/sections/{si}:
+    parameters:
+      - $ref: '#/components/parameters/CourseId'
+      - $ref: '#/components/parameters/SectionIndex'
+    patch:
+      operationId: updateModuleSection
+      summary: Rename a section
+      tags: [Institutions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 160
+                summary:
+                  type: string
+                  maxLength: 400
+      responses:
+        '200':
+          description: The whole course.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  course:
+                    $ref: '#/components/schemas/Course'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      operationId: deleteModuleSection
+      summary: Remove a section
+      description: Destructive — the section's lessons go with it.
+      tags: [Institutions]
+      responses:
+        '200':
+          description: The whole course.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  course:
+                    $ref: '#/components/schemas/Course'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/institutions/modules/{courseId}/sections/{si}/lessons:
+    parameters:
+      - $ref: '#/components/parameters/CourseId'
+      - $ref: '#/components/parameters/SectionIndex'
+    post:
+      operationId: addModuleLesson
+      summary: Append a lesson
+      tags: [Institutions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LessonFields'
+      responses:
+        '201':
+          description: The whole course, plus the new lesson's index.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  course:
+                    $ref: '#/components/schemas/Course'
+                  lessonIndex:
+                    type: integer
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/institutions/modules/{courseId}/sections/{si}/lessons/{li}:
+    parameters:
+      - $ref: '#/components/parameters/CourseId'
+      - $ref: '#/components/parameters/SectionIndex'
+      - $ref: '#/components/parameters/LessonIndex'
+    patch:
+      operationId: updateModuleLesson
+      summary: Update a lesson
+      tags: [Institutions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LessonFields'
+      responses:
+        '200':
+          description: The whole course.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  course:
+                    $ref: '#/components/schemas/Course'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      operationId: deleteModuleLesson
+      summary: Remove a lesson
+      tags: [Institutions]
+      responses:
+        '200':
+          description: The whole course.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  course:
+                    $ref: '#/components/schemas/Course'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # --- Knowledge (institution scope) -----------------------------------------
+  /api/institutions/knowledge/documents:
+    get:
+      operationId: listInstitutionDocuments
+      summary: The institution's documents
+      description: |
+        Poll this while any document is in a working state — `queued`,
+        `extracting`, `chunking`, `indexing`, `graphing` or `merging`. The console
+        polls every six seconds.
+      tags: [Knowledge]
+      parameters:
+        - name: courseId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [queued, extracting, chunking, indexing, graphing, merging, ready, failed]
+        - $ref: '#/components/parameters/Page'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+      responses:
+        '200':
+          description: A page of documents.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  documents:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/KnowledgeDocument'
+                  page:
+                    type: integer
+                  pages:
+                    type: integer
+                  total:
+                    type: integer
+    post:
+      operationId: uploadInstitutionDocument
+      summary: Upload a document for ingestion
+      description: |
+        Extracts the text, then queues the document. Same file, same institution
+        returns the existing document with `duplicate: true` (HTTP 200) instead of
+        creating a second copy and a duplicate set of graph nodes.
+      tags: [Knowledge]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: PDF, DOCX, image, TXT, MD or CSV, at most `KNOWLEDGE_MAX_UPLOAD_MB`.
+                title:
+                  type: string
+                  maxLength: 160
+                courseId:
+                  type: string
+      responses:
+        '200':
+          description: Duplicate — the existing document is returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  document:
+                    $ref: '#/components/schemas/KnowledgeDocument'
+                  duplicate:
+                    type: boolean
+                    const: true
+        '202':
+          description: Queued for ingestion.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  document:
+                    $ref: '#/components/schemas/KnowledgeDocument'
+                  duplicate:
+                    type: boolean
+                    const: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/institutions/knowledge/documents/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getInstitutionDocument
+      summary: One document, its chunks and its concepts
+      tags: [Knowledge]
+      responses:
+        '200':
+          description: The document with extracted text.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  document:
+                    $ref: '#/components/schemas/KnowledgeDocument'
+                  chunks:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/KnowledgeChunk'
+                  nodes:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GraphNodeSummary'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: updateInstitutionDocument
+      summary: Retitle, re-scope, or share a document
+      description: |
+        Setting `shareState: pooled` projects the document's concepts into the
+        shared pool. Reverting to `private` stops future projection but does not
+        retract what was already contributed.
+      tags: [Knowledge]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 160
+                courseId:
+                  type: string
+                  nullable: true
+                shareState:
+                  type: string
+                  enum: [private, pooled]
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  document:
+                    $ref: '#/components/schemas/KnowledgeDocument'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      operationId: deleteInstitutionDocument
+      summary: Delete a document
+      description: |
+        Removes the vectors, prunes the graph nodes only this document justified,
+        deletes the chunks, then the document. Vector cleanup is best-effort; the
+        Mongo record is the authority.
+      tags: [Knowledge]
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/institutions/knowledge/documents/{id}/reingest:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: reingestInstitutionDocument
+      summary: Requeue a document
+      description: Resets the attempt counter and the job record, then lets the worker pick it up.
+      tags: [Knowledge]
+      responses:
+        '200':
+          description: Requeued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  document:
+                    $ref: '#/components/schemas/KnowledgeDocument'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/institutions/knowledge/graph:
+    get:
+      operationId: readInstitutionGraph
+      summary: The institution's concept graph
+      description: |
+        Nodes whose `mergedInto` is set are excluded, so a tombstoned concept can
+        never render. Edges are filtered to the surviving endpoints.
+      tags: [Knowledge]
+      parameters:
+        - name: courseId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: documentId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            maximum: 500
+            default: 300
+      responses:
+        '200':
+          description: Nodes and edges for the canvas.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GraphView'
+
+  /api/institutions/knowledge/nodes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getInstitutionConcept
+      summary: One concept with its provenance
+      description: |
+        The explainability surface: which chunk, which document, which page, and
+        the excerpt itself. This is what makes the graph auditable.
+      tags: [Knowledge]
+      responses:
+        '200':
+          description: The concept.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  node:
+                    $ref: '#/components/schemas/GraphNodeDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/institutions/knowledge/edges:
+    get:
+      operationId: listInstitutionEdges
+      summary: Every edge in the institution's graph
+      description: Flat list, capped at 2000. Use `/graph` for a render-ready view.
+      tags: [Knowledge]
+      responses:
+        '200':
+          description: Edges.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  edges:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GraphEdge'
+
+  /api/institutions/knowledge/search:
+    get:
+      operationId: searchInstitutionKnowledge
+      summary: Vector search over the institution corpus
+      tags: [Knowledge]
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: k
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 10
+      responses:
+        '200':
+          description: Ranked chunks with a clamped cosine similarity, 0..1.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  query:
+                    type: string
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        text:
+                          type: string
+                        metadata:
+                          type: object
+                        score:
+                          type: number
+                          description: Clamped so the API never reports a negative similarity.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+
+  /api/institutions/knowledge/merge-candidates:
+    get:
+      operationId: listInstitutionMergeCandidates
+      summary: The concept-merge review queue
+      tags: [Knowledge]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, pending]
+            default: pending
+      responses:
+        '200':
+          description: Candidates, highest score first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  candidates:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MergeCandidate'
+
+  /api/institutions/knowledge/merge-candidates/{id}/merge:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: mergeInstitutionConcepts
+      summary: Confirm a merge
+      description: |
+        The node with more evidence survives; the loser is tombstoned with
+        `mergedInto` and every edge is repointed. Duplicate edges created by the
+        fold are collapsed by weight.
+      tags: [Knowledge]
+      responses:
+        '200':
+          description: Merged.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  survivorId:
+                    type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/institutions/knowledge/merge-candidates/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: rejectInstitutionMerge
+      summary: Keep the concepts separate
+      tags: [Knowledge]
+      responses:
+        '200':
+          description: Rejected.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/institutions/knowledge/stats:
+    get:
+      operationId: getInstitutionKnowledgeStats
+      summary: Counters for the console header
+      tags: [Knowledge]
+      responses:
+        '200':
+          description: Document, node, edge and merge counters.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  documents:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      ready:
+                        type: integer
+                      failed:
+                        type: integer
+                  nodes:
+                    type: integer
+                  edges:
+                    type: integer
+                  pendingMerges:
+                    type: integer
+
+  # --- Assistant ------------------------------------------------------------
+  /api/institutions/assistant/status:
+    get:
+      operationId: getAssistantStatus
+      summary: Whether the mic and the voice are available
+      description: |
+        Reads the AI service's `/speech/status` directly. A failure is **never
+        fatal** — the panel still opens with typing enabled and the browser voice
+        for playback, so this always answers 200.
+      tags: [Assistant]
+      responses:
+        '200':
+          description: Capability flags.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  stt:
+                    type: object
+                    properties:
+                      provider:
+                        type: string
+                        nullable: true
+                      model:
+                        type: string
+                      configured:
+                        type: boolean
+                  tts:
+                    type: object
+                    properties:
+                      provider:
+                        type: string
+                        nullable: true
+                      voice:
+                        type: string
+                      configured:
+                        type: boolean
+                  aiService:
+                    type: string
+                    enum: [ok, unreachable]
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/institutions/assistant/transcribe:
+    post:
+      operationId: transcribeSpeech
+      summary: Speech to text
+      description: |
+        Ownership stays server-side: the browser records, the API forwards to
+        Whisper. Free of LLM budget, like document extraction.
+
+        The AI service validates the transcript before returning it — Whisper
+        invents fluent text for noise, and sending that on would produce a
+        confident answer to a question nobody asked. Unusable audio answers `422`.
+      tags: [Assistant]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [audio]
+              properties:
+                audio:
+                  type: string
+                  format: binary
+                  description: At most 15 MB.
+      responses:
+        '200':
+          description: A validated transcript.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text:
+                    type: string
+                  language:
+                    type: string
+                  duration:
+                    type: number
+                  model:
+                    type: string
+                  segments:
+                    type: array
+                    items:
+                      type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          description: The audio was noise, silence, or a different language.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+        '503':
+          $ref: '#/components/responses/NotImplementedHere'
+
+  /api/institutions/assistant/chat:
+    post:
+      operationId: assistantChat
+      summary: One conversational turn
+      description: |
+        Grounded in the chosen course's material via the same RAG store the lesson
+        generator uses. `courseId: null` means "general knowledge". Counts against
+        the institution's daily assistant budget.
+
+        The response carries `spoken` — the opening clause — so the client can
+        start playing audio immediately instead of waiting for the whole reply.
+      tags: [Assistant]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message:
+                  type: string
+                  minLength: 1
+                  maxLength: 2000
+                courseId:
+                  type: string
+                  nullable: true
+                  description: '`null` selects general knowledge; omit only if you do not track it.'
+                history:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [role, content]
+                    properties:
+                      role:
+                        type: string
+                        enum: [user, assistant]
+                      content:
+                        type: string
+                        maxLength: 4000
+      responses:
+        '200':
+          description: A spoken-friendly reply.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reply, spoken, grounded]
+                properties:
+                  reply:
+                    type: string
+                  spoken:
+                    type: string
+                    description: The opening clause, ready to play.
+                  grounded:
+                    type: boolean
+                    description: True when course material was retrieved.
+                  courseId:
+                    type: string
+                    nullable: true
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+
+  /api/institutions/assistant/speak:
+    post:
+      operationId: synthesizeSpeech
+      summary: Text to WAV audio
+      description: |
+        Renders with the local Piper voice, spending no model budget. When Piper
+        or a voice model is missing this answers `503` with
+        `fallback: "browser"` — the client then speaks the text itself instead of
+        going silent.
+      tags: [Assistant]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  description: Truncated to 1200 characters before synthesis.
+                voice:
+                  type: string
+                  description: A downloaded Piper voice key. An unknown key falls back to the default.
+      responses:
+        '200':
+          description: A complete WAV file.
+          content:
+            audio/wav:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          description: Piper or the requested voice is unavailable.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  fallback:
+                    type: string
+                    const: browser
+
+  # --- Admin: session -------------------------------------------------------
+  /api/admin/login:
+    post:
+      operationId: adminLogin
+      summary: Sign in to the operator console
+      description: |
+        Issues a **separate** cookie pair (`admin_access_token` /
+        `admin_refresh_token`). The refresh cookie is scoped to
+        `/api/admin/refresh`, so it is never sent to ordinary API routes.
+      tags: [Admin]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Admin session established.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/PublicUser'
+        '401':
+          description: Invalid admin credentials, or the account is not an admin.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/admin/refresh:
+    post:
+      operationId: adminRefresh
+      summary: Rotate the admin session
+      tags: [Admin]
+      security: []
+      responses:
+        '200':
+          description: Rotated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '401':
+          description: No refresh cookie, an invalid token, or a revoked one.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/admin/logout:
+    post:
+      operationId: adminLogout
+      summary: Sign out of the console
+      tags: [Admin]
+      security: []
+      responses:
+        '200':
+          description: Cookies cleared. Idempotent.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+
+  /api/admin/me:
+    get:
+      operationId: adminCurrentUser
+      summary: The signed-in operator
+      tags: [Admin]
+      security: []
+      responses:
+        '200':
+          description: The operator.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/PublicUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/admin/dashboard:
+    get:
+      operationId: adminDashboard
+      summary: Headline user counts
+      tags: [Admin]
+      responses:
+        '200':
+          description: Counts by role.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stats:
+                    type: object
+                    properties:
+                      students:
+                        type: integer
+                      institutions:
+                        type: integer
+                      admins:
+                        type: integer
+
+  # --- Admin: users ---------------------------------------------------------
+  /api/admin/users:
+    get:
+      operationId: listUsers
+      summary: List and search users
+      tags: [Admin]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Case-insensitive match over name and email.
+        - name: role
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [student, institution, admin]
+        - name: verified
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ['true', 'false']
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of users.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  users:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminUser'
+                  total:
+                    type: integer
+                  page:
+                    type: integer
+                  limit:
+                    type: integer
+
+  /api/admin/users/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      operationId: updateUser
+      summary: Change a user's role, verification or plan
+      description: |
+        An admin cannot change their own role — that is a self-lockout waiting to
+        happen. Every change is written to the audit trail with before/after
+        values.
+      tags: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  type: string
+                  enum: [student, institution, admin]
+                isVerified:
+                  type: boolean
+                planId:
+                  type: string
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/AdminUser'
+        '400':
+          description: Invalid body, or an attempt to change your own role.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      operationId: deleteUser
+      summary: Delete a user
+      description: |
+        Refuses to delete your own account, and refuses to delete the last
+        remaining admin.
+      tags: [Admin]
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          description: Self-deletion, or the last admin.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/admin/users/{id}/avatar:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: uploadUserAvatar
+      summary: Set another user's profile picture
+      tags: [Admin]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [avatar]
+              properties:
+                avatar:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Uploaded.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/AdminUser'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+        '503':
+          $ref: '#/components/responses/NotImplementedHere'
+    delete:
+      operationId: removeUserAvatar
+      summary: Clear another user's profile picture
+      tags: [Admin]
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/AdminUser'
+
+  # --- Admin: plans ---------------------------------------------------------
+  /api/admin/plans:
+    get:
+      operationId: listAllPlans
+      summary: The plan catalogue with the feature vocabulary
+      tags: [Admin]
+      responses:
+        '200':
+          description: Plans, plus the features a plan may grant.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plans:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Plan'
+                  features:
+                    type: array
+                    items:
+                      type: string
+                      enum: [orchestration, video]
+
+  /api/admin/plans/{planId}:
+    parameters:
+      - name: planId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      operationId: updatePlan
+      summary: Edit a plan
+      description: |
+        Writes to the database and reloads the in-memory plan store, so the change
+        applies to new checkouts immediately. Existing Stripe subscriptions keep
+        the price they were created with.
+      tags: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                amountUsdt:
+                  type: number
+                  minimum: 0
+                  maximum: 1000000
+                period:
+                  type: string
+                  maxLength: 40
+                summary:
+                  type: string
+                  maxLength: 400
+                seats:
+                  type: integer
+                  minimum: 0
+                  maximum: 10000
+                features:
+                  type: array
+                  maxItems: 12
+                  items:
+                    type: string
+                highlights:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: string
+                    maxLength: 120
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  plan:
+                    $ref: '#/components/schemas/Plan'
+        '400':
+          description: Invalid body, or an unknown feature name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # --- Admin: institutions --------------------------------------------------
+  /api/admin/institutions:
+    get:
+      operationId: listInstitutions
+      summary: Every institution with its member count and subscription
+      description: Capped at the 200 most recent. Each row costs two extra reads, so this is not paginated by count.
+      tags: [Admin]
+      responses:
+        '200':
+          description: Institutions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  institutions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Institution'
+
+  /api/admin/institutions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      operationId: updateInstitution
+      summary: Change status, seats or plan
+      tags: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum: [trialing, active, canceled, suspended]
+                seats:
+                  type: integer
+                  minimum: 1
+                  maximum: 1000
+                planId:
+                  type: string
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  institution:
+                    $ref: '#/components/schemas/Institution'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # --- Admin: subscriptions -------------------------------------------------
+  /api/admin/subscriptions:
+    get:
+      operationId: listSubscriptions
+      summary: Billing accounts
+      description: |
+        `q` searches account names and emails first, then converts the matches into
+        `accountId` keys; it also accepts a literal `user:…` or `institution:…`.
+      tags: [Admin]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [trialing, active, canceled, expired]
+        - name: type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [user, institution]
+      responses:
+        '200':
+          description: Up to 200 subscriptions, each with its account summary.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscriptions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminSubscription'
+                  total:
+                    type: integer
+
+  /api/admin/subscriptions/analytics:
+    get:
+      operationId: subscriptionAnalytics
+      summary: Dashboard totals and charts
+      description: |
+        Six months of revenue and signups, MRR, trials ending within seven days,
+        recent payments and recent state changes. Reads at most 2000 subscriptions.
+      tags: [Admin]
+      responses:
+        '200':
+          description: Aggregates.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  totals:
+                    type: object
+                    properties:
+                      subscriptions:
+                        type: integer
+                      active:
+                        type: integer
+                      trialing:
+                        type: integer
+                      canceled:
+                        type: integer
+                      expired:
+                        type: integer
+                      mrrMonthlyUsdt:
+                        type: number
+                      revenueUsdt:
+                        type: number
+                      revenue30dUsdt:
+                        type: number
+                      paidPayments:
+                        type: integer
+                  byType:
+                    type: object
+                    properties:
+                      user:
+                        type: integer
+                      institution:
+                        type: integer
+                  byPlan:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        planId:
+                          type: string
+                        name:
+                          type: string
+                        amountUsdt:
+                          type: number
+                        count:
+                          type: integer
+                        active:
+                          type: integer
+                  revenueByMonth:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        month:
+                          type: string
+                        amount:
+                          type: number
+                  newSubsByMonth:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        month:
+                          type: string
+                        count:
+                          type: integer
+                  trialsEndingSoon:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        accountId:
+                          type: string
+                        planName:
+                          type: string
+                        trialEndsAt:
+                          type: string
+                  recentPayments:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PaymentIntent'
+                  recentChanges:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        action:
+                          type: string
+                        actor:
+                          type: string
+                          nullable: true
+                        at:
+                          type: string
+                        targetId:
+                          type: string
+                          nullable: true
+
+  /api/admin/subscriptions/{accountId}:
+    parameters:
+      - $ref: '#/components/parameters/AccountId'
+    get:
+      operationId: getSubscriptionDetail
+      summary: One billing account in full
+      description: Subscription, account card, its payments, and its audit trail.
+      tags: [Admin]
+      responses:
+        '200':
+          description: Account detail.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription:
+                    $ref: '#/components/schemas/Subscription'
+                  account:
+                    type: object
+                    nullable: true
+                  payments:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PaymentIntent'
+                  audit:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEvent'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: updateSubscription
+      summary: Edit plan, status, seats or period
+      description: |
+        Refuses to touch plan, status or period for a Stripe-managed subscription
+        (`409`) — Stripe is the source of truth for those fields. Each applied
+        change appends a history entry.
+      tags: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                planId:
+                  type: string
+                status:
+                  type: string
+                  enum: [trialing, active, canceled, expired]
+                seats:
+                  type: integer
+                  minimum: 1
+                  maximum: 1000
+                currentPeriodStart:
+                  type: string
+                currentPeriodEnd:
+                  type: string
+      responses:
+        '200':
+          description: Updated, with `changed: false` when nothing differed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription:
+                    $ref: '#/components/schemas/Subscription'
+                  changed:
+                    type: boolean
+        '400':
+          description: Invalid body, or an unparseable date.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/admin/subscriptions/{accountId}/activate:
+    parameters:
+      - $ref: '#/components/parameters/AccountId'
+    post:
+      operationId: adminActivateSubscription
+      summary: Start a period by hand
+      description: |
+        For support and demos. Refused for Stripe-managed subscriptions — use the
+        Stripe dashboard or the billing portal for those.
+      tags: [Admin]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                planId:
+                  type: string
+                reference:
+                  type: string
+      responses:
+        '200':
+          description: Activated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription:
+                    $ref: '#/components/schemas/Subscription'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/admin/subscriptions/{accountId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/AccountId'
+    post:
+      operationId: adminCancelSubscription
+      summary: Cancel at period end
+      tags: [Admin]
+      responses:
+        '200':
+          description: Canceled.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription:
+                    $ref: '#/components/schemas/Subscription'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+
+  /api/admin/subscriptions/{accountId}/resume:
+    parameters:
+      - $ref: '#/components/parameters/AccountId'
+    post:
+      operationId: adminResumeSubscription
+      summary: Undo a scheduled cancellation
+      tags: [Admin]
+      responses:
+        '200':
+          description: Resumed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  subscription:
+                    $ref: '#/components/schemas/Subscription'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+
+  # --- Admin: payments ------------------------------------------------------
+  /api/admin/payments:
+    get:
+      operationId: listPayments
+      summary: The crypto intent ledger
+      tags: [Admin]
+      responses:
+        '200':
+          description: Up to 200 intents, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  payments:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PaymentIntent'
+
+  /api/admin/payments/{id}/settle:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: settlePayment
+      summary: Settle an intent without a chain deposit
+      description: |
+        For demos and support. Marks the intent paid (`demo: true`), records the
+        reference and activates the subscription, all in one call.
+      tags: [Admin]
+      responses:
+        '200':
+          description: Settled.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  intent:
+                    $ref: '#/components/schemas/PaymentIntent'
+                  subscription:
+                    $ref: '#/components/schemas/Subscription'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/admin/stripe/payments:
+    get:
+      operationId: listStripePayments
+      summary: Recent card invoices
+      description: Kept separate from the crypto ledger. Returns configuration flags even when Stripe is unset.
+      tags: [Admin]
+      responses:
+        '200':
+          description: Invoices and readiness flags.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured:
+                    type: boolean
+                  webhookConfigured:
+                    type: boolean
+                  mode:
+                    type: string
+                  invoices:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        reference:
+                          type: string
+                        planName:
+                          type: string
+                        provider:
+                          type: string
+                          const: stripe
+                        amount:
+                          type: number
+                        asset:
+                          type: string
+                        status:
+                          type: string
+                        createdAt:
+                          type: string
+                        customer:
+                          type: object
+                        subscription:
+                          type: string
+                          nullable: true
+                        hostedInvoiceUrl:
+                          type: string
+                          nullable: true
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+
+  # --- Admin: courses -------------------------------------------------------
+  /api/admin/courses:
+    get:
+      operationId: listAdminCourses
+      summary: Every course, drafts included
+      tags: [Admin]
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [draft, published]
+        - $ref: '#/components/parameters/Page'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 48
+            default: 20
+      responses:
+        '200':
+          description: A page of courses.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  courses:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Course'
+                  total:
+                    type: integer
+                  page:
+                    type: integer
+                  pages:
+                    type: integer
+                  aiEnabled:
+                    type: boolean
+    post:
+      operationId: createCourse
+      summary: Create a platform course
+      description: Created as a draft owned by Fablet (`institutionId: null`).
+      tags: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CourseFields'
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  course:
+                    $ref: '#/components/schemas/Course'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/admin/courses/{courseId}:
+    parameters:
+      - $ref: '#/components/parameters/CourseId'
+    get:
+      operationId: getAdminCourse
+      summary: Read one course for editing
+      tags: [Admin]
+      responses:
+        '200':
+          description: The course, including `knowledge` and `knowledgeGraph`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  course:
+                    $ref: '#/components/schemas/Course'
+                  aiEnabled:
+                    type: boolean
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: updateCourse
+      summary: Update a course
+      tags: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/CourseFields'
+                - type: object
+                  properties:
+                    status:
+                      type: string
+                      enum: [draft, published]
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  course:
+                    $ref: '#/components/schemas/Course'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      operationId: deleteCourse
+      summary: Delete a course
+      tags: [Admin]
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/admin/ai/extract:
+    post:
+      operationId: extractAdminUpload
+      summary: Read text out of an upload
+      tags: [Admin]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Extracted text.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExtractResult'
+        '502':
+          $ref: '#/components/responses/UpstreamFailure'
+
+  # The admin AI, section and lesson routes mirror the institution ones under
+  # /api/institutions/modules. They are the same handlers bound to a different
+  # course loader, so the shapes are identical — see that section.
+
+  # --- Admin: news ----------------------------------------------------------
+  /api/news/admin:
+    get:
+      operationId: listAdminNews
+      summary: Every newsletter post, drafts included
+      tags: [Admin]
+      responses:
+        '200':
+          description: At most 100 posts.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  posts:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NewsPost'
+    post:
+      operationId: createNewsPost
+      summary: Write a newsletter post
+      tags: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, body]
+              properties:
+                title:
+                  type: string
+                  minLength: 2
+                  maxLength: 160
+                tag:
+                  type: string
+                  maxLength: 40
+                body:
+                  type: string
+                  minLength: 2
+                  maxLength: 8000
+                published:
+                  type: boolean
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  post:
+                    $ref: '#/components/schemas/NewsPost'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/news/admin/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      operationId: updateNewsPost
+      summary: Edit or publish a post
+      description: Publishing stamps `publishedAt` if it is not already set.
+      tags: [Admin]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                  minLength: 2
+                  maxLength: 160
+                tag:
+                  type: string
+                  maxLength: 40
+                body:
+                  type: string
+                  minLength: 2
+                  maxLength: 8000
+                published:
+                  type: boolean
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  post:
+                    $ref: '#/components/schemas/NewsPost'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      operationId: deleteNewsPost
+      summary: Delete a post
+      tags: [Admin]
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+
+  # --- Admin: audit ---------------------------------------------------------
+  /api/admin/audit:
+    get:
+      operationId: listAuditEvents
+      summary: The append-only audit trail
+      description: Never written to by any route other than `recordAudit`, and never edited or deleted.
+      tags: [Admin]
+      parameters:
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 'An exact action key, e.g. `subscription.activated`.'
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            maximum: 500
+            default: 100
+      responses:
+        '200':
+          description: Matching events, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEvent'
+
+  # --- Admin: scrape of the knowledge surface --------------------------------
+  # `/api/admin/knowledge/*` is cross-tenant: it can read every institution's
+  # documents, the canonical pool, and how many institutions corroborate each
+  # pooled concept. The document, merge, search and stats shapes are the same as
+  # the institution scope; the pool and corroboration routes are admin-only.
+  /api/admin/knowledge/pool:
+    get:
+      operationId: readKnowledgePool
+      summary: The canonical cross-institution graph
+      tags: [Knowledge]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            maximum: 500
+            default: 300
+      responses:
+        '200':
+          description: Pool nodes and edges.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GraphView'
+
+  /api/admin/knowledge/corroboration:
+    get:
+      operationId: knowledgeCorroboration
+      summary: How many institutions stand behind each pooled concept
+      description: |
+        The payoff of the shared pool: a concept seen by three colleges is stronger
+        evidence than one seen by a single course. Private text is never exposed —
+        only counts and labels.
+      tags: [Knowledge]
+      responses:
+        '200':
+          description: Ranked by institution count, then document count.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nodes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        label:
+                          type: string
+                        summary:
+                          type: string
+                        documentCount:
+                          type: integer
+                        sourceCount:
+                          type: integer
+                        institutions:
+                          type: array
+                          items:
+                            type: string
+                        institutionCount:
+                          type: integer
+                        rank:
+                          type: integer
+                        total:
+                          type: integer
+                  total:
+                    type: integer
+
+  /api/admin/knowledge/pool/nodes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getPoolConcept
+      summary: One pooled concept with its provenance
+      tags: [Knowledge]
+      responses:
+        '200':
+          description: The concept.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  node:
+                    $ref: '#/components/schemas/GraphNodeDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/admin/knowledge/stats:
+    get:
+      operationId: getAdminKnowledgeStats
+      summary: Platform-wide knowledge counters
+      tags: [Knowledge]
+      responses:
+        '200':
+          description: Counters.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  documents:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      ready:
+                        type: integer
+                      failed:
+                        type: integer
+                      institutionOwned:
+                        type: integer
+                  pool:
+                    type: object
+                    properties:
+                      nodes:
+                        type: integer
+                      edges:
+                        type: integer
+                  pendingMerges:
+                    type: integer
