@@ -1,3 +1,18 @@
+/**
+ * @file Activate an account from the emailed link.
+ *
+ * @remarks
+ * **This route is the only unguarded page inside `AuthLayout`.** A signed-out user
+ * is exactly who needs it, and `GuestRoute` would bounce them away.
+ *
+ * The call fires **once**, guarded by a `useRef`, because `useEffect` can re-run
+ * and the token is single-use in effect — a second attempt would report "invalid"
+ * for an account that was just activated. The three states are `verifying`,
+ * `success` and `invalid`, and only the first two are ever terminal.
+ *
+ * Activating does not sign the user in. They still sign in with their password,
+ * which keeps the activation link safe to forward by mistake.
+ */
 import { useEffect, useRef, useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { CircleNotch, Check, Warning } from "@phosphor-icons/react"

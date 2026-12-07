@@ -1,3 +1,20 @@
+/**
+ * @file Institution sign-up — the B2B onboarding wizard.
+ *
+ * @remarks
+ * Two steps in one form: the organisation, then its owner. The split exists so a
+ * long form is not one wall of fields, not because the API has two endpoints —
+ * `POST /api/institutions/register` takes everything at once.
+ *
+ * **This is the only signup that ends with a session.** Student signup requires
+ * email verification first, but B2B onboarding is gated by the subscription
+ * instead, so the owner is created verified, a cookie pair is issued, and the
+ * wizard continues straight to plan selection.
+ *
+ * The `refresh()` before navigating matters: the auth context has not seen the new
+ * session yet, and `/institution/billing` is behind `RequireRole`, which would
+ * otherwise bounce to `/signin` for one frame.
+ */
 import { useState } from "react"
 import { useNavigate, Link } from "react-router-dom"
 import { CircleNotch, Warning } from "@phosphor-icons/react"

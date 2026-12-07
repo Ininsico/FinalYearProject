@@ -1,3 +1,15 @@
+/**
+ * @file Choose a new password from a reset link.
+ *
+ * @remarks
+ * Three states, and the missing-token one matters: arriving here without
+ * `?token=` is what happens when someone bookmarks the page or the link gets
+ * truncated, so it explains itself instead of showing a form that cannot work.
+ *
+ * A successful reset **invalidates every existing session for the user** on the
+ * server, so any other signed-in device is signed out. That is intentional: a
+ * stolen refresh token must not outlive the reset.
+ */
 import { useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { CircleNotch, Warning } from "@phosphor-icons/react"

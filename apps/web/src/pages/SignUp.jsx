@@ -1,3 +1,18 @@
+/**
+ * @file Student sign-up — one account, one learner.
+ *
+ * @remarks
+ * **Success does not sign the user in.** The screen swaps to a "check your email"
+ * panel, because the account is created unverified and the API refuses to issue a
+ * session until the activation link is opened. That is the flow, not an oversight.
+ *
+ * Validation runs locally first (`validate()`) so the user gets per-field messages
+ * without a round trip; the server re-validates with the same rules, so a caller
+ * bypassing this form still cannot create a weak account.
+ *
+ * `AuthPathSwitch` shows the student/institution fork at the top, which is the
+ * only discovery path to `/institutions/register` besides the marketing site.
+ */
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { CircleNotch, Warning } from "@phosphor-icons/react"

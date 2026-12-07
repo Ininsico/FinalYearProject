@@ -1,3 +1,26 @@
+/**
+ * @file Sign in — the single entry point for all three roles.
+ *
+ * @remarks
+ * **`?next=` is an SSO hand-off, and it must be handled with a full navigation.**
+ * The `next` value is an API path on this origin (Fablet ID sends the browser
+ * here), so `window.location.assign` is required: React Router would render
+ * `/api/auth/sso/authorize` as a client-side 404. The value is checked to start
+ * with a single `/` so an absolute URL cannot turn this into an open redirect.
+ *
+ * Otherwise the landing route is `location.state.from` — set by `RequireRole` or
+ * `GuestRoute` when they bounced a user here — falling back to `homeForRole`.
+ *
+ * **The demo chooser only renders when the API says so.** `/api/auth/demo-identities`
+ * returns an empty list unless `INSTANT_LOGIN=true`, so production never shows it.
+ * When it does exist it signs in with the returned credentials, which is why the
+ * endpoint only exposes them behind that flag.
+ *
+ * An unverified account answers `403` with `needsVerification`, which swaps in a
+ * "resend activation email" action instead of a dead end. That call always
+ * succeeds whether or not the address exists, so the confirmation text is
+ * deliberately non-committal.
+ */
 import { useEffect, useRef, useState } from "react"
 import { Link, useNavigate, useLocation } from "react-router-dom"
 import { CaretDown, CircleNotch, Lightning, Warning } from "@phosphor-icons/react"

@@ -1,3 +1,13 @@
+/**
+ * @file Request a password reset link.
+ *
+ * @remarks
+ * The response is deliberately identical whether or not the address exists — the
+ * API answers the same way to prevent account enumeration — so this screen shows
+ * "if an account exists, a link is on its way" rather than "sent to {email}".
+ *
+ * The link itself lands on `/auth/reset?token=…`. See `ResetPassword.jsx`.
+ */
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { CircleNotch, Warning } from "@phosphor-icons/react"
