@@ -1,9 +1,23 @@
 /**
- * Binance READ-ONLY client (ported from the NasCom reference implementation).
+ * @file Binance READ-ONLY client.
  *
- * Every call here is a signed read against a read endpoint (balances, deposit
- * history, deposit address). There is deliberately no generic request helper,
- * so nothing in this module can reach an order, transfer or withdrawal route.
+ * Every call here is a signed read against a read endpoint: server time, spot
+ * balances, deposit history, deposit address, public prices. There is
+ * deliberately **no generic request helper**, so nothing in this module can reach
+ * an order, transfer or withdrawal route even if a caller passes a hostile path.
+ *
+ * @remarks
+ * The API key must be issued with read-only permissions and nothing else. That is
+ * the real control; the absence of a generic helper is the second layer.
+ *
+ * Only `depositAddress` and `depositHistory` are used in production — see
+ * `payments.js`. The rest exist so the integration can be probed without adding
+ * code at the moment something looks wrong.
+ *
+ * Error mapping: any non-2xx becomes an `Error` carrying the Binance `code` and a
+ * `status` of `429` (rate limited) or `502` (everything else). A network failure
+ * is distinguished from a rejected request by the message, because the first is
+ * an infrastructure problem and the second is a credential or scope problem.
  */
 import { createHmac } from 'node:crypto'
 import { env } from '../config/env.js'

@@ -1,3 +1,30 @@
+/**
+ * @file Section and lesson editing, shared by two routers.
+ *
+ * `makeCourseStructureHandlers(loadCourse)` returns the six handlers the admin
+ * console and the institution workspace both mount, under different base paths
+ * and with different ownership checks.
+ *
+ * @remarks
+ * The factory exists for exactly one reason: **the loader decides ownership.**
+ *
+ * - admin: `Course.findById(req.params.id)`
+ * - institution: `Course.findOne({ _id, institutionId: req.user.institutionId })`
+ *
+ * Everything below — validation, splicing, saving, shaping the response — is
+ * identical, so duplicating it would guarantee the two editors drift apart.
+ * Passing the loader in means an institution cannot edit another tenant's course
+ * even if it guesses a valid id, and the admin console is unaffected.
+ *
+ * Two conventions worth knowing:
+ *
+ * - **Sections and lessons are addressed by index, not id.** They are embedded
+ *   arrays, and the editor's own navigation already uses positions. The response
+ *   therefore returns the whole course each time, so the client never has to
+ *   reconstruct the curriculum.
+ * - **Deleting a section removes its lessons with it.** There is no orphan
+ *   handling, because there is nowhere for a lesson to live outside a section.
+ */
 import { z } from 'zod'
 import { lessonSchema, serializeCourse, courseStats } from './coursePayload.js'
 
@@ -9,10 +36,6 @@ const sectionCreateSchema = z.object({
 const sectionUpdateSchema = sectionCreateSchema.partial()
 const lessonUpdateSchema = lessonSchema.partial()
 
-/**
- * Section/lesson CRUD shared by the admin console and the institution
- * workspace — each supplies its own course loader for ownership checks.
- */
 export function makeCourseStructureHandlers(loadCourse) {
   const invalid = (res, error) =>
     res.status(400).json({ error: error.issues?.[0]?.message ?? 'Invalid payload' })

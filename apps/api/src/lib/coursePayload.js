@@ -1,9 +1,30 @@
-import { z } from 'zod'
-
 /**
- * Shared course payload validation + serialisation used by the public
- * catalogue, the admin console and the institution workspace.
+ * @file Course validation, serialisation and list-view statistics.
+ *
+ * Shared by all three course surfaces — the public dictionary, the operator
+ * console and the institution workspace — so a course looks the same everywhere.
+ *
+ * @remarks
+ * **Validation is one schema, decorated twice.** `courseFieldsSchema` is the
+ * create contract; `coursePatchSchema` is the same object with `.partial()` plus
+ * `status`, so an update can change any field without restating a single rule.
+ * Adding a field here therefore adds it to both.
+ *
+ * **`serializeCourse` is where the product rule lives.** A course with no
+ * `institutionId` is Fablet's own and is always free, so `premium` is reported
+ * `false` regardless of what the document says. The model enforces it again on
+ * save (`courseSchema.pre('save')`) — belt and braces, because a stale premium
+ * flag on a free course would be a paid wall in the wrong place.
+ *
+ * **`includeKnowledge` is opt-in.** Knowledge sources and the stored concept
+ * graph are only returned to the editors that need them; the catalogue never
+ * carries a 20 000-character source block per card.
+ *
+ * `courseStats` is list-view only: section count, real lesson count and total
+ * minutes, computed from the embedded curriculum rather than the declared
+ * `lessons` field (which is editorial copy for the card).
  */
+import { z } from 'zod'
 
 export const LESSON_TYPES = [
   'video',

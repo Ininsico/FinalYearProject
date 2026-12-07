@@ -1,3 +1,39 @@
+/**
+ * @file The crypto payment ledger: intents, matching, and settlement.
+ *
+ * @remarks
+ * **Truth about payment never comes from the client.** An intent is created with
+ * the exact expected amount and a 60-minute window; it is credited only when a
+ * deposit appears in Binance's history. `POST /confirm` just triggers a
+ * reconcile — it cannot settle anything on its own say-so.
+ *
+ * **The money rules are pure.** `reconcileIntents` takes intents and deposits,
+ * performs no I/O, and returns what changed. That split mirrors `merge.js` and is
+ * what makes the matching behaviour testable without a database or a network.
+ *
+ * Matching, in order:
+ *
+ * 1. Deposits are credited **oldest intent first**, so a single deposit can never
+ *    be claimed by a newer intent that happened to be open.
+ * 2. A transaction id is claimed **once across all intents** (`usedTxIds`), so two
+ *    subscriptions cannot share one deposit.
+ * 3. Deposits are counted from one minute **before** the intent was created, to
+ *    tolerate a slow clock on either side.
+ * 4. Summing stops once the expected amount is reached, so an oversized deposit
+ *    cannot swallow the next one.
+ *
+ * Outcomes:
+ *
+ * | Total received | Status | Effect |
+ * | --- | --- | --- |
+ * | `>= minAmount` and `<= maxAmount` | `confirmed` | The period starts |
+ * | `> maxAmount` | `overpaid` | The period starts; finance reconciles the excess |
+ * | `> 0` but `< minAmount` | `mismatch` | Still completable — nothing starts yet |
+ * | `0` and the window closed | `expired` | A new intent is needed |
+ *
+ * `markIntentPaid` is for administrators only (`demo: true`), and is idempotent so
+ * a double-click cannot activate two periods.
+ */
 import { randomUUID } from 'node:crypto'
 import PaymentIntent from '../models/PaymentIntent.js'
 import { CREDITED_STATUSES, PAYMENT_WINDOW_MINUTES } from '../config/plans.js'

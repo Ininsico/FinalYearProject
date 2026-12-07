@@ -1,10 +1,30 @@
-import { callAi } from './aiService.js'
-
 /**
- * Course AI operations. All work — embedding, retrieval, generation — happens
- * inside the Fablet AI service (Flask + ChromaDB). The backend only builds the
- * course snapshot and persists results.
+ * @file Course AI operations — the API side of generation.
+ *
+ * All real work happens inside the AI service: chunking, embedding, retrieval and
+ * prompting. This module's only job is to build a **course snapshot** the service
+ * can ground in, then shape the reply for the editor.
+ *
+ * @remarks
+ * Four operations, and exactly one of them writes:
+ *
+ * | Export | Persists? | Notes |
+ * | --- | --- | --- |
+ * | `generateDescription` | No | Returns a draft; the editor decides to apply it |
+ * | `generateLessonContent` | No | Grounded in the section, lesson and optional instruction |
+ * | `generateQuiz` | No | Questions are validated by the service before they arrive |
+ * | `generateKnowledgeGraph` | **Yes** | Stores on the course with a `generatedAt` stamp |
+ *
+ * `payloadFor` is the shared snapshot: brief, sources, description and lesson
+ * text. It is deliberately the same for every operation so the service always
+ * sees the same course shape and a change to one prompt cannot silently starve
+ * another of context.
+ *
+ * Errors carry an HTTP `status` on the error object, which `sendAiError` in the
+ * routers turns into the response. A `404` means "that lesson does not exist";
+ * a `502` means the service failed.
  */
+import { callAi } from './aiService.js'
 
 function briefFor(course) {
   return {

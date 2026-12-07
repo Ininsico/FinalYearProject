@@ -1,3 +1,25 @@
+/**
+ * @file Background crypto payment watcher.
+ *
+ * Polls Binance deposit history and settles any intent whose money has arrived.
+ * Read-only by construction: it only calls `depositHistory`, and the client it
+ * uses has no way to move funds.
+ *
+ * @remarks
+ * Follows the same shape as the knowledge worker, so the two are easy to reason
+ * about together: module-level singletons, an idempotent `start` that returns
+ * early if a timer exists, `unref()` so the timer never holds the process open in
+ * a test or a script, an immediate first tick, and a per-tick `try/catch` that
+ * logs and continues rather than killing the interval.
+ *
+ * `running` guards against overlap: a slow Binance call must not stack up a
+ * second reconcile on top of the first. The interval is `unref`ed, so a failed
+ * poll costs one interval and the next one tries again.
+ *
+ * When Binance is unconfigured the watcher logs that fact and does not start at
+ * all — a cheerful "settled 0 payments" every 45 seconds would be worse than
+ * silence.
+ */
 import { env } from '../config/env.js'
 import { reconcilePayments } from './payments.js'
 import { activateSubscription } from './subscriptions.js'

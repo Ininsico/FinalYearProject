@@ -1,3 +1,38 @@
+/**
+ * @file The Stripe integration: plans, checkout, portal, and webhook projection.
+ *
+ * Card checkout runs alongside the crypto flow and converges on the same local
+ * `Subscription` row. Stripe Checkout and the Billing Portal are hosted, so card
+ * details never reach Fablet.
+ *
+ * @remarks
+ * **The SDK is constructed lazily** (`stripeClient()`), so the API boots without
+ * keys and every entry point can answer `503` instead of throwing at import time.
+ *
+ * **Prices mirror the editable catalogue.** A Stripe price is found by a stable
+ * lookup key `fablet_<planId>` and reused only while its amount, currency and
+ * interval still match the `plans` row. After an admin price edit the mismatch is
+ * detected, a new price is created, and the lookup key is transferred to it — so
+ * existing subscriptions keep their old price while new checkouts get the new one.
+ *
+ * **`applyStripeSubscription` is the single state-application function.** Checkout
+ * confirmation and every webhook event funnel through it. It only writes when a
+ * projected field actually changed, appending history entries for plan changes,
+ * status changes, period extensions, scheduled and cleared cancellations, and
+ * `past_due` transitions. That is what makes a retried delivery harmless.
+ *
+ * **Plan identity is resolved defensively** (`resolvePlanId`): lookup key, then
+ * metadata, then an amount match, then the local fallback. A subscription created
+ * directly in the Stripe dashboard has no metadata, and losing its plan would
+ * silently downgrade a paying customer.
+ *
+ * **An incomplete checkout is remembered, not applied.** It links the customer and
+ * subscription so a later `updated` event can project, but leaves the entitlement
+ * state untouched — nobody has paid yet.
+ *
+ * `startStripeCheckout` updates an existing card subscription **in place** rather
+ * than creating a second one, and expires any waiting crypto intent first.
+ */
 import Stripe from 'stripe'
 import { env } from '../config/env.js'
 import Plan from '../models/Plan.js'

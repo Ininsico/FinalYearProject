@@ -1,3 +1,22 @@
+/**
+ * @file Direct Groq chat client — the API's own copy, not the AI service's.
+ *
+ * @remarks
+ * Most generation goes through `aiService.js` to the Flask service. This module
+ * is the exception: it talks to Groq's OpenAI-compatible endpoint directly, for
+ * callers that need a single completion without retrieval, embeddings or the
+ * service's guardrails.
+ *
+ * Model chain: `GROQ_MODEL` (default `openai/gpt-oss-120b`), then
+ * `openai/gpt-oss-20b`. The fallback is retried **only** on a `404` — Groq
+ * retires model names periodically, and an unknown model is the one failure a
+ * different name can fix. Every other status is a real error and is raised
+ * immediately rather than silently retried against a second model.
+ *
+ * `chatJson` exists because models wrap JSON in prose or fences even when asked
+ * not to. It strips fences, then takes the outermost `{…}` span before parsing,
+ * and answers `502` with an actionable message rather than a parse exception.
+ */
 import { env } from '../config/env.js'
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'

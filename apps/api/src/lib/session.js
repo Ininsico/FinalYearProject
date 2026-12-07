@@ -1,3 +1,36 @@
+/**
+ * @file Session issuance, rotation and cookie management.
+ *
+ * Three exported functions, one invariant: **a refresh token is single-use**.
+ *
+ * | Function | Used by | Behaviour |
+ * | --- | --- | --- |
+ * | `issueSession` | login, institution register | Mints an access/refresh pair, records the hashed refresh token, sets both cookies |
+ * | `refreshSession` | `POST /api/auth/refresh` | Consumes the presented token, mints a new pair, returns the user or null |
+ * | `resolveSession` | `GET /api/auth/me`, SSO authorize | A valid access token wins; otherwise silently rotates via the refresh cookie |
+ *
+ * @remarks
+ * The cookie pair:
+ *
+ * - `access_token` — path `/`, 15 minutes by default. Carries `sub` and `role`.
+ * - `refresh_token` — path `/api/auth`, 7 days by default. Scoped narrowly so it
+ *   is not sent to every API route.
+ *
+ * Both are `httpOnly`. The browser never reads them; every call uses
+ * `credentials: 'include'`.
+ *
+ * Only the **sha256 of a refresh token** is stored on the user, so a database
+ * leak cannot be replayed. At most five tokens are kept per user — the oldest is
+ * dropped — which bounds how many devices one account can hold.
+ *
+ * Reuse is treated as compromise: presenting a token that is no longer in the
+ * stored set revokes **every** session for that user instead of just failing.
+ * That is the only sane response to "a token I already rotated is being used
+ * again".
+ *
+ * `clearAuthCookies` also clears the legacy `/api/auth/refresh` scope, so a
+ * cookie from an earlier build cannot linger.
+ */
 import jwt from 'jsonwebtoken'
 import User from '../models/User.js'
 import { env } from '../config/env.js'

@@ -1,3 +1,37 @@
+/**
+ * @file Subscription lifecycle and entitlements — the rules behind every gate.
+ *
+ * @remarks
+ * **Lifecycle.** `getSubscription` is the only creator: institutions start on a
+ * trial, students start free and active. It is an idempotent upsert, so a billing
+ * page read on a brand-new account creates the row and returns it, and every
+ * caller after that reads the same row.
+ *
+ * **`isLive` is the definition everything else depends on:**
+ *
+ * - `active` — live, until the period end is checked by feature gating
+ * - `trialing` or `canceled` — live while `currentPeriodEnd` is in the future
+ *
+ * The `canceled`-yet-live case is deliberate: cancelling means "do not renew", not
+ * "revoke now". A customer who cancels keeps what they paid for until the period
+ * ends, then lapses.
+ *
+ * **`entitlementsFor` is the single shape the whole app reads.** It answers
+ * `live`, `expired`, a human `reason`, the live feature list, the seat count and
+ * the subscription itself. `features` is empty when the plan is not live, so a
+ * caller can never accidentally grant a feature by reading the list without
+ * checking `live` first.
+ *
+ * **`activateSubscription` is idempotent per payment reference.** Both the crypto
+ * watcher and the Stripe webhook retry, and neither may extend a period twice;
+ * matching `lastPaymentReference` short-circuits to a no-op. It also drops the
+ * Stripe subscription link when the payer switches to crypto or an admin
+ * settlement, so a later cancel cannot act on an ended card subscription — while
+ * keeping the customer id, so a future card checkout reuses it.
+ *
+ * `redactStripeId` exists because the ids are useful in support (`cus_…c0d1`) and
+ * worthless to an attacker in full.
+ */
 import Subscription from '../models/Subscription.js'
 import { env } from '../config/env.js'
 import { defaultPlanFor, FEATURES } from '../config/plans.js'
