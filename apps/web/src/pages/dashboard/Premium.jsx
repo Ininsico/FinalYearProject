@@ -1,3 +1,20 @@
+/**
+ * @file The student premium page: upgrade, card details, billing.
+ *
+ * @remarks
+ * Thin by design — it composes three existing pieces rather than reimplementing
+ * them:
+ *
+ * - `VideoAgentCard` asks `/api/premium/status` for the `video` feature and
+ *   renders locked or unlocked accordingly
+ * - an account summary from the auth context
+ * - `BillingPanel` in an `id="plans"` wrapper, which is the scroll target the
+ *   `upgradeTo="#plans"` prop uses
+ *
+ * All the behaviour worth understanding — checkout, polling a crypto intent,
+ * returning from Stripe, opening the portal — lives in `BillingPanel`, so the
+ * student and institution billing pages cannot diverge.
+ */
 import { useNavigate } from "react-router-dom"
 import { Sparkle, ArrowRight } from "@phosphor-icons/react"
 import BillingPanel from "../../components/billing/BillingPanel"

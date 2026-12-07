@@ -1,3 +1,21 @@
+/**
+ * @file Student account settings: name, password, picture, sign-out.
+ *
+ * @remarks
+ * Three independent writes, each with its own busy and success state, so a failure
+ * in one does not look like a failure of the other two:
+ *
+ * - `PATCH /api/auth/profile` for the display name
+ * - `POST /api/auth/change-password`, which asks for the current password because
+ *   a stolen session must not be able to lock the owner out
+ * - `AvatarUploader` pointed at `/api/auth/avatar`, which uploads and removes
+ *
+ * After the name or picture changes, `refresh()` from the auth context re-reads the
+ * session so the navbar and every other avatar update without a reload.
+ *
+ * Deletion is a mailto rather than a button: an irreversible action behind a
+ * single click in a settings panel is how accounts get deleted by accident.
+ */
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { CircleNotch, CheckCircle, SignOut, Warning } from "@phosphor-icons/react"

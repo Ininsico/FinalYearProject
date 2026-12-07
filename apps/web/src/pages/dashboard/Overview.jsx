@@ -1,3 +1,20 @@
+/**
+ * @file The student dashboard — progress at a glance.
+ *
+ * @remarks
+ * Three reads in parallel, and every figure on the page is derived from them;
+ * there are no invented numbers. `fetchMyProgress` supplies the summary tiles and
+ * recent attempts, `fetchDictionary` supplies the "fresh courses" shelf, and
+ * `fetchBilling` decides whether to nudge toward an upgrade.
+ *
+ * `moduleBars` sorts the student's own courses by last activity and shows the top
+ * six, so the panel is about what they were doing rather than what exists. `Bars`
+ * is a local component — the only chart on this surface, and deliberately a CSS
+ * one, because one bar chart does not justify the charting bundle.
+ *
+ * An empty state is a first-class render here: a new account sees a greeting and a
+ * catalogue prompt, not four zeroes.
+ */
 import { useEffect, useMemo, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { BookOpen, Lock, LockOpen, Warning } from "@phosphor-icons/react"

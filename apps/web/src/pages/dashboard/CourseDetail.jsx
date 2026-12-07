@@ -1,3 +1,23 @@
+/**
+ * @file One course, as a student sees it: lessons, progress and quizzes.
+ *
+ * @remarks
+ * Three reads in parallel — the course, the billing state and the student's own
+ * progress — because the page cannot render correctly without all of them: the
+ * course supplies the curriculum, billing decides whether a premium course is
+ * locked, and progress supplies the ticks and scores.
+ *
+ * **Locking is a client-side rendering decision on a server-side truth.** A
+ * premium course renders as locked when the account has no paid plan; the server
+ * is what actually withholds it. This page never grants access, it only explains
+ * the refusal.
+ *
+ * Marking a lesson complete is a toggle, and the local completed set is taken
+ * from the response rather than assumed, so two open tabs cannot drift.
+ *
+ * A quiz attempt is recorded **and then** the lesson is marked complete, in that
+ * order: an attempt is never lost because the completion write failed.
+ */
 import { useEffect, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import {

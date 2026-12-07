@@ -1,3 +1,19 @@
+/**
+ * @file The student course catalogue.
+ *
+ * @remarks
+ * **Every filter is server-side and debounced.** `q`, `subject`, `source`,
+ * `institutionId` and `page` go to `/api/dictionary`, which returns the page *and*
+ * the facets computed over the whole published catalogue. That is why the subject
+ * and institution selects never collapse to one option after a filter is applied —
+ * the client is not deriving them from the current page.
+ *
+ * The two shelves (`source: institution` and `source: fablet`) carry their counts
+ * in the same response, so the tabs are accurate before the first click.
+ *
+ * `fetchBilling` runs once on mount and only decides whether to show the premium
+ * banner; it is not re-fetched per keystroke.
+ */
 import { useCallback, useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import {

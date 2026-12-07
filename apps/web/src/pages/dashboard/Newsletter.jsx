@@ -1,3 +1,15 @@
+/**
+ * @file The student newsletter feed.
+ *
+ * @remarks
+ * `GET /api/news` returns published posts only, newest first, and this renders each
+ * body through `components/Markdown.jsx` — the project's own small renderer, not a
+ * third-party one, so the accepted markdown subset is the same everywhere a post is
+ * shown.
+ *
+ * There is nothing to paginate because the endpoint caps the feed at 50. If the
+ * archive grows, that is a server change, not a client one.
+ */
 import { useEffect, useState } from "react"
 import { Warning } from "@phosphor-icons/react"
 import { fetchNews } from "../../lib/news"
