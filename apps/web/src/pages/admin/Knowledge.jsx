@@ -1,3 +1,21 @@
+/**
+ * @file The operator's cross-tenant knowledge console.
+ *
+ * @remarks
+ * The same layout as the institution console, with two differences that follow
+ * from `adminKnowledge`:
+ *
+ * - the tabs are **documents, pool, corroboration, review** — there is no
+ *   institution-scoped graph here, because an operator reads the canonical pool
+ *   and the evidence counts behind it
+ * - the documents table is **read-only** (`showInstitution`, with open, reingest
+ *   and delete handlers passed as no-ops) so an operator can look without
+ *   silently editing a tenant's corpus
+ *
+ * Corroboration is the payoff of the shared pool: for each pooled concept, how
+ * many institutions and documents stand behind it. Labels and counts only — never
+ * another tenant's text.
+ */
 import { useCallback, useEffect, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import { CircleNotch, Warning, MagnifyingGlass } from "@phosphor-icons/react"

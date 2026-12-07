@@ -1,3 +1,19 @@
+/**
+ * @file The subscription dashboard: totals, six months of charts, watch lists.
+ *
+ * @remarks
+ * One read — `GET /api/admin/subscriptions/analytics` — returns everything on the
+ * page: totals, MRR, revenue and signups by month, trials ending within seven
+ * days, recent payments and recent state changes. There is no client-side
+ * aggregation, so this page and the accounts list cannot disagree.
+ *
+ * **This is the only file in the app that uses the charting library.** It is
+ * imported here rather than globally for exactly that reason; the student
+ * dashboard draws its bars in CSS instead of paying for the bundle.
+ *
+ * Chart colours are read from CSS custom properties at mount (`readCssVar`) rather
+ * than hardcoded, so the charts follow the design tokens like everything else.
+ */
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { CircleNotch, Warning } from "@phosphor-icons/react"

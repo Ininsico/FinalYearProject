@@ -1,3 +1,21 @@
+/**
+ * @file Edit one plan in the catalogue: price, period, seats, features.
+ *
+ * @remarks
+ * **Feature checkboxes are bounded by the catalogue's vocabulary**, which comes
+ * from `fetchPlans().features` — only `orchestration` and `video` gate anything.
+ * Ticking a box changes behaviour; the free-text "highlights" field below is
+ * marketing copy and changes nothing. Keeping those two apart is the whole reason
+ * the editor shows both.
+ *
+ * **`dirty` is a whitespace-normalised comparison**, so opening the page and
+ * pressing save cannot rewrite a plan nobody edited.
+ *
+ * A price change applies to new checkouts and plan changes; existing card
+ * subscriptions keep the Stripe price they were created with. That is a Stripe
+ * property, not a Fablet one, and it is why the save confirmation says "new
+ * checkouts" rather than "everyone".
+ */
 import { useCallback, useEffect, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { ArrowLeft, CircleNotch, Warning, CheckCircle } from "@phosphor-icons/react"

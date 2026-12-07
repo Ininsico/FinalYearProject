@@ -1,3 +1,20 @@
+/**
+ * @file Compose and publish Fablet newsletter posts.
+ *
+ * @remarks
+ * One composer that doubles as the editor (`editingId` switches it from create to
+ * update) rather than a modal or a second page — a newsletter post is three
+ * fields and a body.
+ *
+ * **Draft and publish are the same call with a different flag.** `save(published)`
+ * sends `published`, and the server stamps `publishedAt` on the first publish. The
+ * list's toggle does the same for an existing post, which is why re-publishing
+ * does not jump it to the top of the student feed.
+ *
+ * The body is markdown and is rendered by the student side through
+ * `components/Markdown.jsx`, so it is previewed here as raw text rather than
+ * risking a second renderer that disagrees.
+ */
 import { useEffect, useState } from "react"
 import { CircleNotch, PencilSimple, Trash, Warning } from "@phosphor-icons/react"
 import {

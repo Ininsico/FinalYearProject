@@ -1,3 +1,15 @@
+/**
+ * @file The operator landing page: four numbers and a hint of revenue.
+ *
+ * @remarks
+ * One read — `GET /api/admin/stats` — and it is the cheapest admin call on purpose,
+ * because this is the first page every operator opens. Revenue is derived from
+ * confirmed crypto intents only; card revenue lives on the Stripe invoice list,
+ * which is a live external call and does not belong on a page load.
+ *
+ * The detailed breakdown is one click away on `/admin/subscriptions`, which is why
+ * this page stays at four tiles rather than duplicating the analytics screen.
+ */
 import { useEffect, useState } from "react"
 import { Student, Buildings, Repeat, CurrencyCircleDollar } from "@phosphor-icons/react"
 import { fetchAdminStats } from "../../lib/admin"

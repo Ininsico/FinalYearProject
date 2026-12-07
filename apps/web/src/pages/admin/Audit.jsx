@@ -1,3 +1,20 @@
+/**
+ * @file The append-only audit trail.
+ *
+ * @remarks
+ * Read-only by construction: the server has no route to edit or delete an audit
+ * event, and this page has no control that would try. That is what makes the log
+ * worth consulting.
+ *
+ * `ACTIONS` is a fixed filter list rather than a free-text field, because the
+ * action keys are a closed vocabulary written by `recordAudit`. Adding a new
+ * audited action on the server means adding it here too, or it will only be
+ * visible unfiltered.
+ *
+ * The operator and the timestamp come from the record itself (`actorEmail`, `at`),
+ * not by joining a user — so an event still reads correctly after the actor is
+ * renamed or deleted.
+ */
 import { useCallback, useEffect, useState } from "react"
 import { fetchAudit } from "../../lib/admin"
 

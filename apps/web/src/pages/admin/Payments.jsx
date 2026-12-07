@@ -1,3 +1,22 @@
+/**
+ * @file The payments ledger — crypto intents and card invoices.
+ *
+ * @remarks
+ * **Two sources, one page, and they are deliberately separate.** The crypto table
+ * reads `/api/admin/payments` (the intent ledger); the card table reads
+ * `/api/admin/stripe/payments` (live Stripe invoices). They are fetched with
+ * `Promise.allSettled`, so a Stripe outage shows an explanation in that section
+ * instead of blanking the crypto ledger, which has nothing to do with Stripe.
+ *
+ * **"Settle" is an operator override, not a payment.** It marks an intent paid
+ * without a chain deposit and activates the subscription, recording `demo: true` —
+ * for support and demos. It exists because a stuck intent otherwise requires a
+ * database edit.
+ *
+ * The readiness block at the top (`configured`, `webhookConfigured`, `mode`) is
+ * rendered even when Stripe is unset, so an operator can tell "no payments yet"
+ * from "not configured".
+ */
 import { useCallback, useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import {

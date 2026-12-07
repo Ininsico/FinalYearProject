@@ -1,3 +1,21 @@
+/**
+ * @file Operator user management: search, role, verification, picture, delete.
+ *
+ * @remarks
+ * **The signed-in operator cannot demote themselves, and the row reflects it.**
+ * Changing your own role is a self-lockout, so the server refuses it and this page
+ * disables the control on your own row rather than letting you find out. Deleting
+ * yourself is refused for the same reason — and the last remaining admin cannot be
+ * deleted by anyone.
+ *
+ * Search is debounced (250 ms) and server-side; the role filter is an enum sent
+ * straight through, so there is no client-side list to get out of step with the
+ * page.
+ *
+ * The avatar picker uploads to `/api/admin/users/:id/avatar` as `FormData`, which
+ * is why it goes through `api()` with `headers: {}` — a JSON content type would
+ * break the multipart boundary.
+ */
 import { useCallback, useEffect, useRef, useState } from "react"
 import { CircleNotch, Warning, MagnifyingGlass, Trash, X } from "@phosphor-icons/react"
 import { fetchUsers, updateUser, deleteUser } from "../../lib/admin"

@@ -1,3 +1,22 @@
+/**
+ * @file One billing account in full: plan, period, payments, history, audit.
+ *
+ * @remarks
+ * **`stripeManaged` disables most of the form, and that is correct.** When the
+ * subscription is card-billed, Stripe owns the plan, status and period, so the
+ * server answers `409` on any attempt to change them. The UI disables exactly those
+ * fields rather than letting an operator discover the refusal — but it does not
+ * hide the data, because support still needs to read it.
+ *
+ * **Saving sends only the diff.** Local edits are compared against the loaded row
+ * and `updateSubscription` receives just the changed keys, so opening the page and
+ * pressing save cannot rewrite fields nobody touched. The server answers
+ * `changed: false` when the diff was empty.
+ *
+ * **Every mutation re-reads the account.** Activate, cancel, resume and save all
+ * refresh the whole payload, because each one also appends a history entry and an
+ * audit record that this page renders.
+ */
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { ArrowLeft, CircleNotch, Warning, CheckCircle } from "@phosphor-icons/react"

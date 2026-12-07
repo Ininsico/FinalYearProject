@@ -1,3 +1,17 @@
+/**
+ * @file Every tenant, with inline status and seat editing.
+ *
+ * @remarks
+ * **Editing is inline and on blur, not on a save button.** Seats are a numeric
+ * input that writes on blur, and status is a select that writes on change — the
+ * table is the form. A failed write re-reads the row, so the control snaps back to
+ * the server's value rather than showing an edit that did not happen.
+ *
+ * `status` here is the **tenant's** lifecycle (`trialing`, `active`, `canceled`,
+ * `suspended`), which is separate from its subscription's status. Suspending a
+ * tenant does not cancel its billing, and the two are edited in different places
+ * on purpose.
+ */
 import { useCallback, useEffect, useState } from "react"
 import { Warning } from "@phosphor-icons/react"
 import { fetchInstitutions, updateInstitution } from "../../lib/admin"
