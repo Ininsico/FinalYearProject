@@ -1,3 +1,29 @@
+"""Turn an uploaded file into text plus a page map.
+
+`extract(filename, data)` is the only entry point. It dispatches on extension and
+returns `{title, text, kind, blocks[, pages]}`, where `blocks` maps character
+spans back to pages so a downstream chunk can cite one.
+
+Supported
+---------
+.pdf        pypdf text layer only - a scanned PDF has no text and is rejected
+.png .jpg .jpeg .webp .bmp .tif .tiff .gif
+            OCR via Tesseract, which must be installed
+.docx       paragraph text only - tables, headers, footers and text boxes are not read
+.txt .md .csv, and files with no extension
+            UTF-8, falling back to latin-1 with replacement
+
+Deliberate limits
+-----------------
+* A PDF with no selectable text is rejected with a message telling the user to
+  upload page images instead. There is no PDF-to-image OCR fallback here.
+* Every result is sliced to `AI_MAX_EXTRACT_CHARS` (default 200 000), and blocks
+  are clipped to stay addressable within the cut.
+* Tesseract is resolved once at import from `$TESSERACT_CMD`, then the standard
+  install locations. If none exists, OCR fails at call time with a 503 rather than
+  at import, so the rest of the service still works.
+"""
+
 import io
 import os
 import re

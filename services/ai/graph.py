@@ -1,3 +1,21 @@
+"""Concept graph for a whole course, with node identity assigned here.
+
+`extract_graph(llm, brief, context)` returns
+`{nodes: [{id, label, summary}], edges: [{from, to, relation}]}`, where `from` and
+`to` are the ids this module assigned (`n1`, `n2`, ...).
+
+This is the legacy path used by `POST /graph`: a whole course is sampled into one
+prompt and the backend stores the result as-is. The knowledge-base pipeline uses
+`graph_source.py` instead, which deliberately does **not** own node identity, so
+the backend can merge the same concept across documents and tenants.
+
+Limits: 6-14 nodes requested, capped at 16; labels 80 chars, summaries 240,
+relations 60; edges capped at 40. Edges that cannot be resolved to a node, and any
+self-loop, are dropped rather than repaired. A non-object parse yields an empty
+graph instead of raising, because a malformed graph is recoverable and a failed
+request is not.
+"""
+
 SYSTEM = (
     'You are Fablet, an academic course author. You extract compact, accurate '
     'knowledge graphs from educational course material.'

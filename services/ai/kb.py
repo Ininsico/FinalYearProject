@@ -1,3 +1,27 @@
+"""Generic Chroma store for the knowledge-base pipeline.
+
+Unlike `rag.py`, which owns one collection per course for lesson generation, this
+takes an explicit collection name so a caller can address an institution corpus,
+the platform corpus and the shared pool with the same code:
+
+    kb-inst-<institutionId>    one tenant's private material
+    kb-platform                platform material
+    kb-pool                    the cross-institution canonical pool
+
+Chunking is 180 words with a 30-word overlap, and every window is mapped back to
+the character span and page it came from, so a graph node can cite a page. The
+overlap exists because a concept split across a boundary should still be
+retrievable from both sides; `rag.py` deliberately does not overlap.
+
+Upsert is read-modify-replace: existing ids are deleted before the new text is
+added, so re-ingesting a document cannot leave two versions of the same chunk.
+
+Caveat: `chunk()` locates a window with `text.find(window[0])`, the *first*
+occurrence of its first word. With repeated common words the reported `charStart`
+can point earlier than the true span, which makes the cited page coarser than it
+strictly should be. It never points outside the document.
+"""
+
 import hashlib
 import os
 

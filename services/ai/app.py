@@ -1,3 +1,53 @@
+"""Fablet AI service — the only process that talks to a model.
+
+Flask, bound to `127.0.0.1:8001`. Every route here is called by the Node API and
+nothing else; the browser never holds a model key.
+
+Import order matters and is marked with `# noqa: E402`: the module defines
+`BASE_DIR`, loads `.env` from it, and only then imports the local modules that
+read environment variables at import time. Moving an import above `load_dotenv`
+silently hands those modules an unconfigured environment.
+
+Route map
+---------
+GET  /health            Liveness, the active model, and the guard's usage snapshot.
+GET  /status            Just the usage snapshot.
+POST /index             Chunk and embed one course into its own Chroma collection.
+POST /generate          Course description, lesson content, or quiz questions.
+POST /graph             Concept graph for a whole course (legacy, unsourced).
+POST /extract           PDF / DOCX / image OCR / text  ->  text plus a page map.
+POST /kb/index          Upsert documents into a named collection.
+POST /kb/query          Similarity search in a named collection.
+POST /kb/delete         Remove ids from a named collection (or all of them).
+POST /kb/graph          Concept graph with per-node source indices.
+POST /kb/adjudicate     Score pairs of concepts for "same concept".
+GET  /speech/status     Whether Whisper and Piper are available.
+POST /speech/transcribe Audio  ->  a validated transcript.
+POST /speech/synthesize Text   ->  WAV from the local Piper voice.
+POST /assistant/chat    One conversational turn, grounded in a course if given.
+
+Design notes
+------------
+* Two vector stores share one Chroma directory. `RAG` owns `course-<id>`
+  collections for lesson generation; `KbStore` takes caller-supplied names so
+  an institution corpus, the platform corpus and the shared pool use the same
+  machinery. They are not interchangeable — see `kb.py`.
+* Two graph extractors with different contracts. `graph.py` owns node identity
+  (`n1`, `n2`, …); `graph_source.py` deliberately does not, and returns integer
+  source indices instead so the backend can merge the same concept across
+  documents and tenants.
+* Everything on the read side degrades. Assistant retrieval failure is logged and
+  the turn continues ungrounded; an unusable transcript answers 422 rather than
+  being passed to the chat model. A missing `speech` module is stubbed at import
+  so an optional voice dependency can never take the course pipeline down.
+* All limits are enforced twice: in the prompt, and again on the way out. The
+  caps described in this file are caps on the *returned* shape.
+
+Error vocabulary: 400 validation or extraction, 401 missing `X-AI-Key`, 413
+oversize upload, 422 unusable transcript, 429 guard budget, 502 provider or parse
+failure, 503 unconfigured or unavailable.
+"""
+
 import os
 
 from dotenv import load_dotenv

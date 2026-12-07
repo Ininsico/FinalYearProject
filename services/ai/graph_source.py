@@ -1,3 +1,25 @@
+"""Concept graph with per-node citations, and no node identity.
+
+`extract_graph_sourced(llm, brief, chunks)` returns
+`{nodes: [{label, summary, sources: [int]}], edges: [{from: int, to: int, relation}]}`.
+
+What makes this different from `graph.py` is the point of the module:
+
+* **Every node must cite at least one source index, or it is dropped.** The index
+  refers to a position in `chunks`, so the backend can resolve it to the exact
+  chunk, document and page that justified the concept. A concept the model cannot
+  ground in the material does not survive.
+* **Node identity is not assigned here.** Edges reference nodes by integer index,
+  not by id or label. The Node backend owns identity, so the same concept can be
+  merged across documents and institutions; assigning an id here would fork that
+  decision in two places.
+
+Limits: 40 nodes, 80 edges, labels 120 chars, summaries 400, relations 80. Source
+indices are coerced to `int` and kept only when in range and not already present.
+Empty `chunks` returns an empty graph **without calling the model**, so a request
+with nothing to extract costs nothing.
+"""
+
 SYSTEM = (
     'You are Fablet, an academic knowledge engineer. You extract precise concept '
     'graphs from educational source material and cite the evidence for every node.'

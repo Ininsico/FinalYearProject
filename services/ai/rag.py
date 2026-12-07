@@ -1,3 +1,23 @@
+"""Per-course retrieval for lesson generation.
+
+One Chroma collection per course, named `course-<id>`, cosine similarity, real
+embeddings. Content is chunked at 120 words with **no overlap** and addressed by
+`sha1(title|chunk)`, so re-indexing the same material replaces the same ids rather
+than accumulating duplicates.
+
+This is not the knowledge-base store. `kb.py` takes caller-supplied collection
+names, chunks at 180/30 with page mapping, and is what the graph pipeline uses.
+Both live in the same Chroma directory, which is why the naming matters: a
+knowledge-base collection called `course-x` would collide with this class.
+
+Caveats
+-------
+* The de-duplication signature is a process-local dict, so a restart re-indexes
+  even when the stored content is identical. That is wasted work, not wrong data.
+* Re-indexing deletes the first 2000 existing vectors, so a course with more
+  chunks than that would keep a tail of stale ones. No course is close.
+"""
+
 import hashlib
 import os
 

@@ -1,3 +1,25 @@
+"""Batch adjudication of candidate concept merges.
+
+`score_pairs(llm, pairs)` takes `{a: {label, summary}, b: {label, summary}}` and
+returns `{scores: [{index, score, sameConcept}]}`.
+
+**One model call per batch of up to 20 pairs**, so cost scales with batches rather
+than with pairs. That is what makes it viable to adjudicate ten candidates for
+every ingested concept.
+
+Judgement rules given to the model, because they are the ones a lexical score
+cannot express:
+
+* an abbreviation and its expansion are the same concept
+* a plural and a singular are the same concept
+* a broader and a narrower term are **not** the same concept
+
+Callers must match on `index`, not position: a pair the model skipped is omitted
+from the response, so the list can be shorter than the input. A malformed score is
+dropped and clamped scores stay in 0..1; `sameConcept` defaults to
+`score >= 0.9` when the model does not supply it.
+"""
+
 SYSTEM = (
     'You are Fablet, an academic taxonomist. You decide whether two concept labels '
     'extracted from different course materials refer to the same concept.'

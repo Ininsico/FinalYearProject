@@ -6,6 +6,11 @@ browser's own voice if you skip it.
 
     python voices/download.py                 # default voice
     python voices/download.py en_US-amy-medium en_GB-alba-medium
+
+An existing model larger than 1 KB is left alone ("already present"), so running
+this twice is harmless. A failed download is counted and printed but the script
+**always exits 0**: the assistant falls back to the browser voice, and failing a
+deploy over an optional dependency would be worse than a missing voice.
 """
 
 import os

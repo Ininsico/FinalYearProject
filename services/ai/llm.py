@@ -1,3 +1,31 @@
+"""Groq chat client with hard limits.
+
+One call, three defences: the prompt is truncated, the response is capped, and the
+guard is consulted first. A model that misbehaves costs a capped amount, not an
+open one.
+
+Configuration (read at import)
+------------------------------
+GROQ_API_KEY             required; without it every call raises LLMError(503)
+GROQ_API_URL             default https://api.groq.com/openai/v1/chat/completions
+GROQ_MODEL               default openai/gpt-oss-120b (primary)
+GROQ_FALLBACK_MODEL      default openai/gpt-oss-20b (tried when the primary 404s)
+AI_MAX_TOKENS_PER_CALL   default 1200, and a hard ceiling - a caller cannot raise it
+AI_MAX_PROMPT_CHARS      default 12000, truncating the *user* prompt from the end
+
+Retry policy
+------------
+Three attempts per model, at most two models. A 404 means the model name has been
+retired, so retrying it is pointless and the fallback model takes over. A 429 is
+paced with exponential backoff (1s, 2s, 4s). Any other non-200 is a real failure
+and is raised immediately rather than retried. A transport error is raised as 502
+without retrying, because a broken connection is not improved by speed.
+
+`chat_json` exists because models wrap JSON in prose or fences even when told not
+to: it strips fences, takes the outermost `{...}` span, and raises 502 with an
+actionable message rather than letting a parse error escape.
+"""
+
 import os
 import time
 
@@ -7,6 +35,8 @@ from guard import GuardError
 
 
 class LLMError(Exception):
+    """A provider or parse failure, carrying `.status` for the route to return."""
+
     def __init__(self, message, status=502):
         super().__init__(message)
         self.status = status

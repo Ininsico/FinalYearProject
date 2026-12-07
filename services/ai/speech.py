@@ -7,6 +7,33 @@ Piper runs locally as ONNX and needs no network at all after the first download.
 The service never proxies raw browser audio to a third party without a reason:
 transcription is the only step that leaves the machine, and the transcript — not
 the audio — is what reaches the chat model.
+
+Transcript validation
+---------------------
+`validate_transcript` runs before any transcript can become a question, because
+Whisper responds to silence and noise with confident, fluent nonsense. It checks,
+cheapest first:
+
+1. segment confidence - mean `no_speech_prob` > 0.55, mean `avg_logprob` < -1.0,
+   or max `compression_ratio` > 2.4 means noise or a looped decode
+2. fewer than two alphanumeric characters
+3. non-Latin script, or characters well outside Latin-1
+4. a detected language outside `ALLOWED_LANGUAGES` with more than three words
+5. a known hallucination phrase, compared normalised so case and punctuation
+   cannot smuggle one through
+6. a single token repeated three or more times
+
+Returns `{'ok': bool, 'reason': str | None}`. The caller maps a rejection to 422,
+never to a transcript.
+
+Fallback chain
+--------------
+Whisper: primary model, then the fallback model on 404 or exhausted 429s (429 is
+backed off at 1s, 2s, 4s).
+Piper: if the package or the voice model is missing, `SpeechError(503)` — and the
+browser speaks the text instead. `resolve_voice` silently falls back to the default
+voice for an unknown name, so a typo degrades rather than errors, but a default
+that is not downloaded does raise.
 """
 
 import io
