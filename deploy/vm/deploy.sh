@@ -1,7 +1,31 @@
 #!/usr/bin/env bash
-# Fablet deploy script — runs on the server, invoked by the webhook listener.
-# Pulls main, migrates the layout if needed, installs, builds, publishes,
-# restarts the services, and health-checks the result.
+# Fablet deploy script — the real pipeline. Runs on the VM, invoked detached by
+# the webhook receiver (server.py).
+#
+# The runtime copy at /opt/fablet-deploy/deploy.sh SYNCS ITSELF from this file on
+# every run (syntax-checked first, previous version kept as .bak), so this is the
+# authoritative source: edit here and the next deploy applies it.
+#
+# What it does, in order:
+#   1. pull origin/main and record the revision
+#   2. self-sync this script
+#   3. detect the layout (apps/ + services/ vs the legacy flat folders)
+#   4. migrate gitignored runtime state onto the new layout, once
+#   5. clear caches if the disk is under 500 MB
+#   6. npm install and build the API and the web app
+#   7. verify every /assets/ reference in the built index.html exists
+#   8. publish in two passes — assets first, then an atomic index.html flip — so a
+#      live user never sees a page whose bundle is not there yet
+#   9. rewrite both systemd units, daemon-reload, enable them
+#  10. rebuild the AI service only if files under services/ai changed; a failed pip
+#      install is a WARNING, never fatal, because voice has a browser fallback
+#  11. restart the API and poll it until it answers 200 (up to 60s)
+#  12. health-check, then remove the emptied legacy directories
+#
+# `set -euo pipefail` is active: an unexpected non-zero in the build, the integrity
+# check, the publish or the health poll aborts the run and leaves the log showing
+# where. The steps that are allowed to fail — AI dependencies, the Piper voice
+# download — say so explicitly with `|| true` or an if/else.
 set -euo pipefail
 export GIT_TERMINAL_PROMPT=0
 export HOME="${HOME:-/root}"

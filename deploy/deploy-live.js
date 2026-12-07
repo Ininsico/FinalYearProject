@@ -1,3 +1,29 @@
+/**
+ * @file Full manual deploy from a workstation — the escape hatch.
+ *
+ * Normally a push to `main` ships itself through the webhook pipeline (see
+ * `docs/deployment.md`). This script exists for when that pipeline is broken: it
+ * connects over SSH and does everything from scratch — backup, pull, install,
+ * build, publish, install system packages, create the AI venv, write both env
+ * files, upload the Chroma cache, write the systemd units, restart, verify.
+ *
+ * @remarks
+ * **It is not the pipeline, and it differs from it on purpose:**
+ *
+ * - it rewrites `services/ai/.env` wholesale from the local `GROQ_API_KEY`, while
+ *   the pipeline never touches that file
+ * - it installs `tesseract-ocr`; the pipeline assumes it is present
+ * - it backs up the published site and the previous revision first, into
+ *   `/root/fablet-deploy-<timestamp>`
+ *
+ * **Optional steps do not abort.** The AI dependency install and its import check
+ * are `optional: true`: the voice assistant falls back to the browser, so a new
+ * Python dependency must never be the reason an API deploy fails.
+ *
+ * The `AI_SERVICE_KEY` is generated once and then **reused** on later runs, so
+ * re-running this does not invalidate a key the API already holds. It is written to
+ * both `apps/api/.env` and `services/ai/.env`.
+ */
 const { NodeSSH } = require('node-ssh');
 const fs = require('fs');
 const path = require('path');

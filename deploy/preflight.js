@@ -1,3 +1,24 @@
+/**
+ * @file Read-only inventory of the production VM.
+ *
+ * Answers "is the box in a state where a deploy can succeed" without changing
+ * anything: host and toolchain versions, disk and memory, both systemd units, the
+ * checkout revision and whether it is dirty, GitHub reachability, the nginx root,
+ * the AI directory, and which ports are listening.
+ *
+ * @remarks
+ * Run before `npm run deploy` when a deploy has failed, and after when one succeeded
+ * unexpectedly. Every check is independent and printed as `### label (exit N)` with
+ * truncated output, so the useful lines are visible in a terminal.
+ *
+ * Nothing here fails the run on a non-zero exit: a missing tesseract or an inactive
+ * unit is information, not an error to stop on. `main().catch` only reports a
+ * connection failure.
+ *
+ * Credentials come from `deploy/.env` (`FABLET_SSH_*`), which is gitignored. This
+ * script requires the file to exist — there is no `.env.example` guard here, by
+ * design, because a workstation script that cannot reach the VM has nothing to do.
+ */
 const { NodeSSH } = require('node-ssh');
 const fs = require('fs');
 const path = require('path');

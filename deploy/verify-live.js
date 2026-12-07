@@ -1,3 +1,20 @@
+/**
+ * @file Read-only verification of the live site.
+ *
+ * One SSH command, and its output is printed verbatim so nothing is hidden by a
+ * formatter. Covers: the checkout revision and whether it is dirty, both unit
+ * states, the masked AI wiring in the API env, the AI health endpoint, the API
+ * directly on 4000 and through nginx, the published bundle hash, the most recent
+ * backups, and the last lines of both journals.
+ *
+ * @remarks
+ * **This reports; it does not assert.** A dead API still exits 0 and the failing
+ * line is visible in the output — which is deliberate, because a verification
+ * script that stops at the first problem hides the other nine. Read the output, do
+ * not read the exit code.
+ *
+ * `verify-ai.js` is the companion for the AI stack specifically.
+ */
 const { NodeSSH } = require('node-ssh');
 const fs = require('fs');
 const path = require('path');

@@ -1,3 +1,21 @@
+/**
+ * @file Read-only check of the AI stack on the VM.
+ *
+ * Four things, each of which has failed at least once in practice:
+ *
+ * 1. the Chroma embedding model cache at `~/.cache/chroma`, which is the difference
+ *    between a working index and a service that stalls on first use
+ * 2. `/status`, which reports the guard's daily request and token usage
+ * 3. the `.venv` interpreter, in case the AI service is running on the system
+ *    Python by accident
+ * 4. tesseract, which image extraction needs
+ *
+ * @remarks
+ * `/status` is unauthenticated by design (`app.py` whitelists `/health` and
+ * `/status`), which is why this script can read it without the service key.
+ *
+ * Like `verify-live.js`, it reports rather than asserts.
+ */
 const { NodeSSH } = require('node-ssh');
 const fs = require('fs');
 const path = require('path');

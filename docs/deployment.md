@@ -26,17 +26,35 @@ webhook settings, where it can be redelivered.
 
 ## What a deploy does
 
-1. `git fetch --prune origin && git reset --hard origin/main` in `/var/www/fablet-src`
-2. Migrates gitignored runtime state (`.env`, `node_modules`, AI data) when the
-   checkout moves from the legacy flat layout to `apps/` + `services/`
-3. `npm install --include=dev` in `apps/api` and `apps/web`
-4. `npm run build` in `apps/web`
-5. `rsync -a --delete --exclude .well-known apps/web/dist/ /var/www/fablet/`
-6. rewrites the systemd units to match the current layout, then daemon-reloads
-7. restarts `fablet-api` and waits for the API to answer 200 (up to 60s); the
-   AI service is only reinstalled and restarted when files under `services/ai`
-   changed
-8. logs health checks and finishes; failures are visible in the deploy log
+The authoritative script is [`deploy/vm/deploy.sh`](../deploy/vm/deploy.sh); the
+runtime copy syncs itself from it on every run.
+
+1. `git fetch --prune origin && git reset --hard origin/main` in `/var/www/fablet-src`.
+2. Self-sync the deploy script (syntax-checked; previous version kept as `.bak`).
+3. Detect the layout (`apps/` + `services/` vs. the legacy flat folders).
+4. Migrate gitignored runtime state (`.env`, `node_modules`, AI `data/`) onto the
+   new layout — once, when the checkout moves.
+5. If the disk is under 500 MB, clear npm and Vite caches before installing.
+6. `npm install --include=dev --prefer-offline` in `apps/api` and `apps/web`.
+7. `npm run build` in `apps/web`.
+8. **Verify every `/assets/…` reference in the built `index.html` exists.** A
+   missing asset aborts the deploy here rather than shipping a broken page.
+9. **Publish in two passes, then flip `index.html` atomically.** Assets are staged
+   first, then everything else, and only then is `index.html` moved into place. A
+   visitor never sees a page whose bundle has not arrived yet. This replaces the
+   single `rsync` older documentation described.
+10. Rewrite both systemd units to match the layout, `daemon-reload`, enable.
+11. **Only if files under `services/ai` changed**: create the venv if missing,
+    install requirements, run an import check, download the Piper voice if absent,
+    restart `fablet-ai`. **A failed pip install is a warning, not fatal** — the
+    voice assistant falls back to the browser, and a new optional dependency must
+    never take the API down with it.
+12. Restart `fablet-api` and poll `GET /api/dictionary` until it answers `200`
+    (up to 60 s, 30 attempts of 2 s).
+13. Health-check both units, the site through nginx, and the AI service; then
+    remove the legacy directories that are now empty.
+
+A failure in steps 7–9 or 12 aborts the run with the log showing where.
 
 ## Where things live on the VM
 
@@ -51,6 +69,10 @@ webhook settings, where it can be redelivered.
 | nginx root | `/var/www/fablet` |
 | API service | `fablet-api.service` — runs `apps/api`, port 4000 |
 | AI service | `fablet-ai.service` — runs `services/ai`, port 8001 |
+
+**`PORT=4000` is mandatory on the VM.** `config/env.js` defaults to `3000`, so the
+unit reads the value from `apps/api/.env`. Anything that curls `127.0.0.1:4000` —
+both verify scripts, the deploy health poll — depends on that override being present.
 
 Recreating the GitHub hook (repo Settings → Webhooks) if ever needed:
 payload URL `https://fablet.artdevelopers.site/__deploy/`, content type
@@ -204,9 +226,14 @@ tail -f /var/www/fablet-src/logs/deploy.log
 systemctl status fablet-api fablet-ai fablet-deploy
 
 # workstation checks (reads deploy/.env for SSH credentials)
-cd deploy && npm run preflight && npm run verify
+cd deploy && npm run preflight && npm run verify && npm run verify:ai
 
 # local equivalents of the build steps
 cd apps/web && npm ci && npm run build
-cd apps/api && npm ci && npm start
+cd apps/api && npm ci && PORT=4000 npm start
 ```
+
+`npm run verify` reports rather than asserts — a dead API still exits 0, with the
+failing line visible in the output. Read the output, not the exit code.
+
+## Repository layout (November 2026 restructure)
