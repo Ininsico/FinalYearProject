@@ -1,3 +1,34 @@
+/**
+ * @file Billing: plan catalogue, crypto intents, card checkout, portal.
+ *
+ * Mounted at `/api/subscriptions` in `src/index.js`.
+ *
+ * @route GET  /plans              Public plan catalogue (marketing reads this)
+ * @route GET  /                   The whole billing state, in one request
+ * @route POST /checkout           Start a period via crypto or Stripe
+ * @route POST /confirm            Reconcile the open crypto intent
+ * @route POST /stripe/confirm     Exchange the Checkout Session from the return URL
+ * @route POST /stripe/portal      Mint a hosted Billing Portal URL
+ * @route POST /crypto/cancel      Abandon the waiting intent
+ * @route POST /cancel             Cancel at period end
+ * @route POST /resume             Undo a scheduled cancellation
+ *
+ * @remarks
+ * **`/plans` is declared before the auth chain on purpose.** The pricing page is
+ * public and renders live prices; everything below it needs a session and a
+ * resolved account.
+ *
+ * The crypto and card flows are mutually exclusive for a given period, and both
+ * guards live in `POST /checkout`:
+ *
+ * - a live card subscription refuses a crypto checkout (`409`) so the same
+ *   period cannot be charged twice
+ * - starting a card checkout expires any waiting crypto intent
+ *
+ * `POST /confirm` exists because crypto has no webhook. The client polls it while
+ * the payment window is open; it reconciles against Binance deposit history and
+ * settles nothing until the money is actually there.
+ */
 import { Router } from 'express'
 import { z } from 'zod'
 import { requireAuth } from '../middleware/auth.js'

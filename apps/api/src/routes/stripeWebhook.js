@@ -1,3 +1,28 @@
+/**
+ * @file Stripe event delivery.
+ *
+ * Mounted at `/api/subscriptions/stripe/webhook` in `src/index.js`, **above**
+ * `cookieParser()` and `express.json()`. That position is the whole point of this
+ * file: signature verification hashes the exact bytes Stripe sent, so any parser
+ * that runs first would make every signature fail.
+ *
+ * @route POST /  Verify the signature, then handle the event
+ *
+ * @remarks
+ * Contract with Stripe, in order of consequence:
+ *
+ * - **Invalid signature → `400`.** Stripe does not retry a 4xx.
+ * - **Handler threw → `500`.** Stripe retries a 5xx, which is what we want for a
+ *   transient failure such as a Mongo blip.
+ * - **Duplicate `event.id` → `200 { duplicate: true }`.** Event ids are the
+ *   idempotency key, stored in `stripeevents` with a 90-day TTL, so a redelivery
+ *   is acknowledged without re-applying subscription state.
+ * - **Either secret missing → `503`.** Nothing is silently ignored; an
+ *   unconfigured deployment tells Stripe the truth.
+ *
+ * The actual projection lives in `lib/stripe.js#handleStripeEvent`; this file
+ * only verifies and delegates.
+ */
 import { Router } from 'express'
 import express from 'express'
 import { env } from '../config/env.js'

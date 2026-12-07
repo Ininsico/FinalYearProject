@@ -1,3 +1,48 @@
+/**
+ * @file The institution workspace: onboarding, members, course modules.
+ *
+ * Mounted at `/api/institutions` in `src/index.js`.
+ *
+ * @route POST   /register                          Public B2B onboarding
+ * @route GET    /me                                Institution, members, seat usage
+ * @route PATCH  /me                                Edit the profile (owner/admin)
+ * @route POST   /members                           Invite a member, seat-checked
+ * @route GET    /modules                           The institution's courses
+ * @route POST   /modules                           Create a module (draft)
+ * @route GET    /modules/:id                       Read one, with knowledge sources
+ * @route PATCH  /modules/:id                       Update, including publish
+ * @route DELETE /modules/:id                       Delete
+ * @route POST   /ai/extract                        Read text out of an upload (no quota)
+ * @route POST   /modules/:id/ai/describe           Draft a description + outcomes
+ * @route POST   /modules/:id/ai/lesson             Draft lesson content
+ * @route POST   /modules/:id/ai/quiz               Draft quiz questions
+ * @route POST   /modules/:id/ai/graph              Extract and persist the concept graph
+ * @route POST   /modules/:id/sections              Append a section
+ * @route PATCH  /modules/:id/sections/:si          Rename a section
+ * @route DELETE /modules/:id/sections/:si          Remove a section
+ * @route POST   /modules/:id/sections/:si/lessons  Append a lesson
+ * @route PATCH  /modules/:id/sections/:si/lessons/:li  Update a lesson
+ * @route DELETE /modules/:id/sections/:si/lessons/:li  Remove a lesson
+ *
+ * @remarks
+ * Two mount points are chained after the auth guard rather than declared here:
+ *
+ * - `/knowledge` → `institutionKnowledge.js` (private corpus and concept graph)
+ * - `/assistant` → `assistant.js` (the instructor voice assistant)
+ *
+ * They are mounted with `router.use` **after** `requireAuth, resolveAccount,
+ * attachEntitlements`, so every route in those files inherits the chain without
+ * repeating it.
+ *
+ * Ownership is enforced by the loader, not by a middleware: every module route
+ * resolves the course with `{ _id, institutionId: req.user.institutionId }`, so a
+ * valid id from another tenant is simply "not found".
+ *
+ * `POST /register` is the one route before the guard. It creates the institution,
+ * its owner and the trial subscription, then issues a session — B2B onboarding is
+ * gated by the subscription, not by an email link, so the owner skips
+ * verification and continues straight into plan selection.
+ */
 import { Router } from 'express'
 import { z } from 'zod'
 import multer from 'multer'

@@ -1,3 +1,28 @@
+/**
+ * @file The public course catalogue — the only unauthenticated course surface.
+ *
+ * Mounted at `/api/dictionary` in `src/index.js`. No auth, no entitlements: this
+ * is what the marketing site and the student catalogue both read.
+ *
+ * @route GET /      Browse published courses, with facets and shelf counts
+ * @route GET /:id   One published course, full curriculum
+ *
+ * @remarks
+ * The catalogue is split into two shelves by ownership:
+ *
+ * - `institutionId` set → a course led by an institution
+ * - `institutionId: null` → a course offered by Fablet, which is always free
+ *
+ * Two details matter for the UI:
+ *
+ * 1. Facets (`subjects`, `institutions`, `counts`) are computed over the whole
+ *    published catalogue, **not** the filtered slice. Otherwise selecting a
+ *    subject would collapse the other filter controls to a single option.
+ * 2. Sponsored courses sort first (`sponsored: -1`), then newest first.
+ *
+ * Drafts never appear here — `status: 'published'` is part of every filter. The
+ * admin and institution routers are the only way to see a draft.
+ */
 import { Router } from 'express'
 import { z } from 'zod'
 import Course from '../models/Course.js'

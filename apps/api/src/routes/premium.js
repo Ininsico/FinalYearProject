@@ -1,3 +1,26 @@
+/**
+ * @file Entitlement-gated premium features.
+ *
+ * Mounted at `/api/premium` in `src/index.js` behind `requireAuth`,
+ * `resolveAccount` and `attachEntitlements`, so `req.entitlements` is already
+ * resolved by the time a handler runs.
+ *
+ * @route GET  /status       Entitlements without a gate, for the upgrade UI
+ * @route POST /orchestrate  Gated on `orchestration`
+ * @route GET  /video        Gated on `video`
+ *
+ * @remarks
+ * Hiding a button is not enforcement. `requireFeature` runs on every premium
+ * endpoint and answers `402` with `code: 'upgrade_required'` plus the evaluated
+ * entitlements, which the client turns into the upgrade prompt. A determined
+ * caller cannot reach these handlers without a live plan that includes the
+ * feature.
+ *
+ * Scope is honest here: the orchestration engine and the video render pipeline
+ * are not built. `orchestrate` validates and accepts a brief, and `video`
+ * reports `coming_soon` while unlocked. The access check is real; the product
+ * behind it is not yet.
+ */
 import { Router } from 'express'
 import { z } from 'zod'
 import { requireAuth } from '../middleware/auth.js'

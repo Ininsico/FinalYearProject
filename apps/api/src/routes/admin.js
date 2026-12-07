@@ -1,3 +1,64 @@
+/**
+ * @file The operator console API.
+ *
+ * Mounted at `/api/admin` in `src/index.js` behind `requireAdmin`, plus a
+ * generous mutation-only rate limiter (60 per 15 minutes in production). Reads
+ * are never throttled because the console queries on every page.
+ *
+ * @route POST   /login                                  Separate admin session
+ * @route POST   /refresh                                Rotate it
+ * @route POST   /logout                                 Clear it
+ * @route GET    /me                                     The signed-in operator
+ * @route GET    /dashboard                              Headline user counts
+ * @route GET    /users                                  Search and page users
+ * @route PATCH  /users/:id                              Role, verification, plan
+ * @route DELETE /users/:id                              Delete (with guards)
+ * @route POST   /users/:id/avatar                       Set a profile picture
+ * @route DELETE /users/:id/avatar                       Clear it
+ * @route GET    /stats                                  Platform counters and revenue
+ * @route GET    /plans                                  Catalogue plus feature vocabulary
+ * @route PATCH  /plans/:planId                          Edit a plan
+ * @route GET    /institutions                           Every tenant, with counts
+ * @route PATCH  /institutions/:id                       Status, seats, plan
+ * @route GET    /subscriptions                          Billing accounts
+ * @route GET    /subscriptions/analytics                Totals and six months of charts
+ * @route GET    /subscriptions/:accountId               One account in full
+ * @route PATCH  /subscriptions/:accountId               Plan, status, seats, period
+ * @route POST   /subscriptions/:accountId/activate      Start a period by hand
+ * @route POST   /subscriptions/:accountId/cancel        Cancel at period end
+ * @route POST   /subscriptions/:accountId/resume        Undo a cancellation
+ * @route GET    /stripe/payments                        Recent card invoices
+ * @route GET    /payments                               The crypto intent ledger
+ * @route POST   /payments/:id/settle                    Settle without a chain deposit
+ * @route GET    /courses                                Every course, drafts included
+ * @route POST   /courses                                Create a platform course
+ * @route GET    /courses/:id                            Read one for editing
+ * @route PATCH  /courses/:id                            Update, including publish
+ * @route DELETE /courses/:id                            Delete
+ * @route POST   /ai/extract                             Read text out of an upload
+ * @route POST   /courses/:id/ai/{describe,lesson,quiz,graph}  Course AI actions
+ * @route POST   /courses/:id/sections(/:si)(/lessons/:li)     Curriculum editing
+ * @route GET    /audit                                  The append-only trail
+ *
+ * @remarks
+ * **Two safety guards are worth knowing about.** An operator cannot change their
+ * own role, and cannot delete their own account — both are self-lockout waiting
+ * to happen. Deleting the last remaining admin is refused too.
+ *
+ * **Stripe is the source of truth for card subscriptions.** Every write that
+ * touches plan, status, seats or period checks
+ * `provider === 'stripe' && stripeSubscriptionId` and answers `409`, pointing at
+ * the Stripe dashboard or the billing portal. Only local (crypto, admin, trial)
+ * subscriptions are editable here.
+ *
+ * `subscription.serializeSubscription` and the local `serializeSubscription`
+ * differ on purpose: the latter adds `planName`, `amountUsdt` and the resolved
+ * account, which a console row needs and a self-service client does not.
+ *
+ * `consumeAiQuota` is called before the AI service on every AI route, and
+ * `POST /ai/extract` deliberately does **not** call it — extraction happens
+ * locally in the AI service and spends no model budget.
+ */
 import { Router } from 'express'
 import { z } from 'zod'
 import jwt from 'jsonwebtoken'

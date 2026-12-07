@@ -1,3 +1,42 @@
+/**
+ * @file The institution's private knowledge corpus and concept graph.
+ *
+ * Chained at `/api/institutions/knowledge` by `institutions.js`, **after**
+ * `requireAuth, resolveAccount, attachEntitlements` — this router adds no auth of
+ * its own. Every read is implicitly scoped to `req.user.institutionId`; there is
+ * no parameter that can widen it.
+ *
+ * @route POST   /documents                     Upload and queue a document
+ * @route GET    /documents                     List, filterable by course and status
+ * @route GET    /documents/:id                 One document with text, chunks, concepts
+ * @route PATCH  /documents/:id                 Retitle, re-scope, or share to the pool
+ * @route DELETE /documents/:id                 Delete the document and its vectors
+ * @route POST   /documents/:id/reingest        Requeue a failed or stale document
+ * @route GET    /graph                         Nodes and edges for the canvas
+ * @route GET    /nodes/:id                     One concept with its provenance
+ * @route GET    /edges                         Flat edge list, capped at 2000
+ * @route GET    /search                        Vector search over this corpus
+ * @route GET    /merge-candidates              The review queue
+ * @route POST   /merge-candidates/:id/merge    Confirm a merge
+ * @route POST   /merge-candidates/:id/reject   Keep the concepts separate
+ * @route GET    /stats                         Counters for the console header
+ *
+ * @remarks
+ * **Dedup is per tenant.** The same file uploaded twice by one institution
+ * returns the existing document with `duplicate: true` instead of creating a
+ * second copy and a duplicate set of graph nodes. The checksum is SHA-256 of the
+ * original bytes, so a re-upload after any edit is a genuinely new document.
+ *
+ * **Sharing is one-way and honest about it.** Setting `shareState: 'pooled'`
+ * projects this document's concepts into the cross-institution pool. Setting it
+ * back to `private` stops future projection but does not retract what was already
+ * contributed — the admin `corroboration` report would otherwise change
+ * retroactively every time a document was unshared.
+ *
+ * **Deletion is ordered for a reason.** Vectors first (best-effort — Chroma is
+ * derived), then graph nodes only this document justified, then chunks, then the
+ * document. Mongo is the authority; a failure to clean Chroma logs and continues.
+ */
 import { Router } from 'express'
 import multer from 'multer'
 import { z } from 'zod'

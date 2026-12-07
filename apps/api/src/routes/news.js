@@ -1,3 +1,23 @@
+/**
+ * @file Fablet newsletter posts — written by operators, read by every student.
+ *
+ * Mounted at `/api/news` in `src/index.js`. Two audiences with two guards:
+ *
+ * @route GET    /            Published posts, for any signed-in user
+ * @route GET    /admin       Every post including drafts, admin only
+ * @route POST   /admin       Compose a post, admin only
+ * @route PATCH  /admin/:id   Edit or publish, admin only
+ * @route DELETE /admin/:id   Delete, admin only
+ *
+ * @remarks
+ * `publishedAt` is set when a post first becomes visible and cleared when it is
+ * unpublished, so re-publishing does not reorder the feed to the top. The editor
+ * relies on that: toggling a post back to draft and publishing again keeps its
+ * original date.
+ *
+ * The student feed is capped at 50 posts. There is no pagination because the feed
+ * is a newsletter, not an archive — if that changes, add a cursor here.
+ */
 import { Router } from 'express'
 import { z } from 'zod'
 import mongoose from 'mongoose'

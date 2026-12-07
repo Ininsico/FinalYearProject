@@ -1,3 +1,26 @@
+/**
+ * @file A student's own progress: completed lessons and quiz attempts.
+ *
+ * Mounted at `/api/students` in `src/index.js`. Every route is scoped to
+ * `req.userId` — there is no way to read or write another student's progress,
+ * and no route takes a user id.
+ *
+ * @route GET  /progress        Per-course progress joined with the curriculum
+ * @route POST /progress/lesson Mark a lesson complete, or undo it
+ * @route POST /progress/quiz   Record one quiz attempt
+ *
+ * @remarks
+ * There is exactly one `LessonProgress` row per (user, course) pair, enforced by
+ * a unique index. Both writes are therefore upserts:
+ *
+ * - lessons use `$addToSet` / `$pull`, so repeating a call is harmless
+ * - attempts use `$push`, so each submission is a distinct row
+ *
+ * The read joins against published courses only. A course that was unpublished
+ * after a student started it silently drops out of the report rather than showing
+ * a stale percentage, which is the intended behaviour: the dashboard shows what
+ * is still true.
+ */
 import { Router } from 'express'
 import { z } from 'zod'
 import mongoose from 'mongoose'

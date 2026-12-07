@@ -1,3 +1,39 @@
+/**
+ * @file Authentication and self-service account routes.
+ *
+ * Mounted at `/api/auth` in `src/index.js`, **behind** a rate limiter that
+ * counts credential submissions only (GET requests are skipped, so session
+ * restore and the demo chooser can never lock the app out).
+ *
+ * @route POST   /signup              Create a student account (unverified, no session)
+ * @route POST   /login               Verify the password, issue the cookie pair
+ * @route POST   /refresh             Rotate the refresh token (one-time use)
+ * @route POST   /logout              Revoke this machine's refresh token
+ * @route GET    /me                  Session restore; also mounted at /api/auth/me in index.js
+ * @route POST   /forgot-password     Send a reset link (enumeration-safe)
+ * @route POST   /reset-password      Consume the link, invalidate every session
+ * @route POST   /verify-email        Activate the account (idempotent)
+ * @route POST   /resend-verification Re-send the activation email
+ * @route PATCH  /profile             Rename the signed-in user
+ * @route POST   /avatar              Upload a Cloudinary profile picture
+ * @route DELETE /avatar              Remove it
+ * @route POST   /change-password     Change the password while signed in
+ *
+ * @remarks
+ * Two rules explain most of this file:
+ *
+ * 1. A session is never issued by signup. The account stays unverified until the
+ *    activation link is clicked, and only `POST /login` calls `issueSession`.
+ *    An admin is provisioned pre-verified, so the `isVerified` check is skipped
+ *    for `role === 'admin'`.
+ * 2. Account existence must never leak. `forgot-password` and
+ *    `resend-verification` always answer identically, whether or not the address
+ *    is registered.
+ *
+ * `GET /me` is re-declared in `src/index.js` because it needs the silent
+ * refresh from `resolveSession`; the copy here is the one that only accepts a
+ * live access token. Both answer the same shape.
+ */
 import { Router } from 'express'
 import { z } from 'zod'
 import jwt from 'jsonwebtoken'

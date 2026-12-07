@@ -1,3 +1,37 @@
+/**
+ * @file Fablet ID — first-party single sign-on for artdevelopers.site apps.
+ *
+ * Mounted at `/api/auth/sso` in `src/index.js`, **ahead of** the credential rate
+ * limiter: the browser hand-off is a GET, and the token exchange is authenticated
+ * by a client secret plus a single-use code rather than a password.
+ *
+ * @route GET  /authorize  Browser hand-off; mints a one-time code
+ * @route POST /token      Server-to-server exchange for the Fablet profile
+ *
+ * @remarks
+ * The flow, in full:
+ *
+ * 1. A client app sends the browser to `GET /authorize` with its `client_id`,
+ *    `redirect_uri` and optional `state`.
+ * 2. If the browser has a Fablet session, Fablet mints a 2-minute, single-use
+ *    code and redirects to `redirect_uri?code=…&state=…`. Otherwise the browser
+ *    goes to the Fablet sign-in page and returns here via `next`.
+ * 3. The client's **backend** exchanges the code at `POST /token` with its client
+ *    secret and receives the public Fablet profile.
+ *
+ * Three properties are load-bearing:
+ *
+ * - **`next` is kept relative** (`req.originalUrl`, which starts with `/`), so the
+ *   post-login redirect can only return to this same origin. A crafted absolute
+ *   URL cannot turn this into an open redirect.
+ * - **Only the SHA-256 hash of a code is stored** (`SsoCode.codeHash`), so a
+ *   database read cannot replay a code that is still in flight.
+ * - **The exchange is atomic** (`findOneAndUpdate` on `usedAt: null` and
+ *   `expiresAt > now`), so two concurrent exchanges can never both succeed.
+ *
+ * There is no dynamic client registration. Client ids, secrets and redirect URIs
+ * live in the API environment; anything unrecognised answers `400`/`401`.
+ */
 import { Router } from 'express'
 import crypto from 'crypto'
 import { z } from 'zod'

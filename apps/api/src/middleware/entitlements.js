@@ -1,3 +1,27 @@
+/**
+ * @file Entitlement resolution and the premium feature gate.
+ *
+ * Two exports with two different jobs:
+ *
+ * - `attachEntitlements` — eagerly resolve `entitlementsFor(req.account)` and put
+ *   the envelope on `req.entitlements`, so a route never re-fetches it.
+ * - `requireFeature(feature)` — a middleware factory that answers `402` when the
+ *   account's plan does not include the feature.
+ *
+ * @remarks
+ * Hiding a button in the UI is not enforcement. `requireFeature` is the
+ * enforcement: it runs server-side on every premium endpoint and returns the
+ * evaluated entitlements alongside the error, so the client can render an upgrade
+ * prompt without a second request.
+ *
+ * Two distinct refusal cases, both `402`:
+ *
+ * - the plan is not **live** at all (trial or period ended)
+ * - the plan is live but does not **include** this feature
+ *
+ * `attachEntitlements` returns early when no account was resolved — an
+ * unauthenticated route may still mount this chain without failing.
+ */
 import { entitlementsFor, upgradeRequired } from '../lib/subscriptions.js'
 
 /**

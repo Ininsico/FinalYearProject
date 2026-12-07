@@ -1,10 +1,21 @@
+/**
+ * @file Admin guard for the operator console.
+ *
+ * @remarks
+ * Accepts **either** cookie pair:
+ *
+ * - `admin_access_token` — the dedicated admin session from `POST /api/admin/login`
+ * - `access_token` — an ordinary session whose `role` claim is `admin`
+ *
+ * That second branch is deliberate: an operator who signed in once can reach both
+ * the app and the console without a second login. `req.isAdminSession` records
+ * which one was used, so a route can tighten the rule later if it needs to.
+ *
+ * `req.userId` is set here, because admin routes mount this instead of
+ * `requireAuth` — they are mutually exclusive, not layered.
+ */
 import { verifyAccessToken } from '../utils/tokens.js'
 
-/**
- * Admin guard. Accepts either the dedicated admin session cookie (the separate
- * admin login) or a normal session belonging to an admin, so an operator who
- * signed in once can reach both the app and the console.
- */
 export function requireAdmin(req, res, next) {
   const token = req.cookies?.admin_access_token || req.cookies?.access_token
 

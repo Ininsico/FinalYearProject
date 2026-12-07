@@ -1,3 +1,32 @@
+/**
+ * @file The operator's cross-tenant view of the knowledge graph.
+ *
+ * Mounted at `/api/admin/knowledge` by `admin.js`, which guards the mount with
+ * `requireAdmin` itself rather than relying on the parent mount — so the router
+ * stays safe if it is ever mounted somewhere else.
+ *
+ * @route POST   /documents                     Upload platform material
+ * @route GET    /documents                     Every institution's documents
+ * @route GET    /documents/:id                 One document with text, chunks, concepts
+ * @route GET    /pool                          The canonical cross-institution graph
+ * @route GET    /pool/nodes/:id                One pooled concept with provenance
+ * @route GET    /corroboration                 How many institutions back each concept
+ * @route GET    /merge-candidates              The review queue, all scopes
+ * @route POST   /merge-candidates/:id/merge    Confirm a merge
+ * @route POST   /merge-candidates/:id/reject   Keep the concepts separate
+ * @route GET    /search                        Vector search over platform or pool
+ * @route GET    /stats                         Platform-wide counters
+ *
+ * @remarks
+ * This is the only surface that can see across tenants, and it does so without
+ * leaking private text: `corroboration` returns labels, counts and institution
+ * ids, never the source excerpts behind a pooled concept.
+ *
+ * Uploads here are platform material (`institutionId: null`) and are marked
+ * `pooled` on creation — material shared with everyone is pooled by definition.
+ * They dedupe against each other, not against an institution's copy of the same
+ * file.
+ */
 import { Router } from 'express'
 import multer from 'multer'
 import KnowledgeDocument from '../models/KnowledgeDocument.js'

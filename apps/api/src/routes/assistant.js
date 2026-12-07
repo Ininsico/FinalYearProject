@@ -1,3 +1,37 @@
+/**
+ * @file The instructor voice assistant.
+ *
+ * Chained at `/api/institutions/assistant` by `institutions.js`, after the auth
+ * chain. The browser records audio and plays it back; **this router is the only
+ * thing that talks to Whisper, Groq and Piper.** That keeps the AI key
+ * server-side and lets every turn be counted against the institution's quota.
+ *
+ * @route GET  /status       Capability flags for the mic and the voice
+ * @route POST /transcribe   Audio → validated transcript (no LLM budget spent)
+ * @route POST /chat         One conversational turn (counts against the budget)
+ * @route POST /speak        Text → WAV from the local Piper voice (no budget)
+ *
+ * @remarks
+ * **Every route here degrades instead of failing.** The assistant is a
+ * convenience, so no route is allowed to break the console:
+ *
+ * - `/status` reads the AI service directly and answers a negative fallback if it
+ *   is unreachable, so the panel still opens with typing enabled.
+ * - `/speak` answers `503` with `fallback: "browser"` when Piper or the voice
+ *   model is missing; the client then uses `speechSynthesis` and the assistant
+ *   never goes silent.
+ * - `/transcribe` forwards to the AI service, which validates the transcript
+ *   before returning it. Whisper invents fluent text for noise; sending that on
+ *   would produce a confident answer to a question nobody asked, so unusable
+ *   audio answers `422` rather than a guess.
+ *
+ * `courseId` is `nullish`, not merely optional: the client sends an explicit
+ * `null` when "General knowledge" is selected, and `.optional()` would reject it
+ * while permitting only `undefined`.
+ *
+ * Only an institution account holds the assistant, so a student session gets
+ * `403` on every route here.
+ */
 import { Router } from 'express'
 import multer from 'multer'
 import { z } from 'zod'
