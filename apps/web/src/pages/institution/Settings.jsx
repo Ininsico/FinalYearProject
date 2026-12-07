@@ -1,3 +1,17 @@
+/**
+ * @file Institution settings: the organisation profile and the admin's own account.
+ *
+ * @remarks
+ * **Two forms with two different permission rules**, which is the only subtle part:
+ *
+ * - the organisation form writes `PATCH /api/institutions/me` and is disabled
+ *   unless `user.institutionRole` is `owner` or `admin` — a plain member can see
+ *   the details but not edit them
+ * - the account form writes `PATCH /api/auth/profile` and is always available
+ *
+ * Both rules are enforced again on the server; disabling the inputs only stops the
+ * user from discovering the refusal by pressing a button.
+ */
 import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { CircleNotch, CheckCircle, SignOut, Warning } from "@phosphor-icons/react"

@@ -1,3 +1,16 @@
+/**
+ * @file The agent-roles reference for instructors.
+ *
+ * @remarks
+ * Purely presentational: it renders `AGENT_ROLES` from `lib/content.js`, the same
+ * catalogue the marketing `Platform` page shows. There is no per-institution agent
+ * state and no API call — an agent is a description of a capability, not a row a
+ * tenant owns.
+ *
+ * That is deliberate for this build: the premium orchestration engine is not
+ * implemented (see `docs/architecture.md`), so presenting a catalogue honestly is
+ * better than a fake management screen.
+ */
 import { Robot } from "@phosphor-icons/react"
 import { AGENT_ROLES } from "../../lib/content"
 

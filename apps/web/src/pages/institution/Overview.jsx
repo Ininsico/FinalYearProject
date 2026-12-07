@@ -1,3 +1,16 @@
+/**
+ * @file The institution landing page.
+ *
+ * @remarks
+ * One read — `GET /api/institutions/me` — and the page is mostly orientation: the
+ * tenant's plan and status, how many seats are in use, and the members list. The
+ * buttons lead to the two pages an owner actually needs first (members and
+ * billing); everything else is in the sidebar.
+ *
+ * `seats.used` and `seats.limit` come from the same response, with the limit
+ * derived from live entitlements, so this is the one place a plan change becomes
+ * visible without visiting billing.
+ */
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { UsersThree, CreditCard, Robot } from "@phosphor-icons/react"

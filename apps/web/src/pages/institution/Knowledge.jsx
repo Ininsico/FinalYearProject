@@ -1,3 +1,25 @@
+/**
+ * @file The institution's knowledge console: documents, graph, search, review.
+ *
+ * @remarks
+ * **The page polls, because ingestion is asynchronous.** While any document is in a
+ * working state — `queued`, `extracting`, `chunking`, `indexing`, `graphing` or
+ * `merging` — the data is refreshed every six seconds, and the interval stops as
+ * soon as everything is `ready` or `failed`. That is the only way the console can
+ * show a document moving through the pipeline without a socket.
+ *
+ * **The tab lives in the URL** (`?tab=documents|graph|search|review`) so a
+ * colleague can be sent to the exact view and a reload keeps it.
+ *
+ * **The graph is explainable, not decorative.** Selecting a node fetches its
+ * provenance and renders the chunk, page and excerpt behind it. The canvas itself
+ * is deterministic force layout — see `GraphCanvas.jsx` — so the same graph always
+ * draws the same way.
+ *
+ * Every mutation — upload, retry, delete, share, merge, reject — refreshes the
+ * stats and the affected list rather than patching state locally, so the console
+ * cannot drift from the server mid-ingest.
+ */
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import { CircleNotch, Warning, MagnifyingGlass } from "@phosphor-icons/react"

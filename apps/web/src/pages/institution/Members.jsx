@@ -1,3 +1,18 @@
+/**
+ * @file Institution members: who is here, and inviting more.
+ *
+ * @remarks
+ * **Seats are enforced by the server, and the UI only reflects it.** The invite
+ * form disables at `seats.used >= seats.limit`, where the limit comes from live
+ * entitlements rather than `Institution.seats` — so upgrading the plan raises the
+ * ceiling without a code change. A race that slips past this check still gets
+ * `402 seat_limit` from the API, which is why the error is rendered rather than
+ * assumed impossible.
+ *
+ * **The generated password is shown once.** If no password is supplied, the server
+ * creates one and returns it in the invite response; this screen surfaces it so
+ * the owner can hand it over, because there is no second chance to read it.
+ */
 import { useCallback, useEffect, useState } from "react"
 import { CircleNotch, Warning, UserPlus, Check } from "@phosphor-icons/react"
 import { fetchInstitution, inviteMember } from "../../lib/billing"

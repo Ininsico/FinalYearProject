@@ -1,3 +1,18 @@
+/**
+ * @file The instructor voice assistant.
+ *
+ * @remarks
+ * The page's only real job is to choose what the assistant is **grounded in**: it
+ * fetches the institution's course modules for the "Ground in" select, and holds
+ * the four starter prompts. Everything else — recording, transcription, the
+ * conversation, playback and the browser-voice fallback — lives in
+ * `components/knowledge/AssistantPanel.jsx` so the student-facing side could reuse
+ * it if one is ever added.
+ *
+ * **A failed module fetch does not block the page.** It falls back to an empty
+ * list and the panel opens anyway; the assistant still works in general-knowledge
+ * mode, which is strictly better than an error screen for a convenience feature.
+ */
 import { useEffect, useState } from "react"
 import { CircleNotch, Warning } from "@phosphor-icons/react"
 import AssistantPanel from "../../components/knowledge/AssistantPanel"

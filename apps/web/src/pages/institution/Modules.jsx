@@ -1,3 +1,18 @@
+/**
+ * @file The institution's own course modules.
+ *
+ * @remarks
+ * Server-paginated at 20, sorted newest first by the API. A row opens the module
+ * editor; there is no inline editing here because the curriculum needs the full
+ * page.
+ *
+ * The content counts (sections, lessons, minutes) come from `courseStats` on the
+ * server rather than being recomputed — the same numbers the admin console shows,
+ * so the two lists of the same thing cannot disagree.
+ *
+ * "New course" goes to `/institution/modules/new`, which the route table maps to
+ * the same editor with `courseId === "new"`.
+ */
 import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { CircleNotch, Warning, Plus, CaretRight } from "@phosphor-icons/react"

@@ -1,3 +1,17 @@
+/**
+ * @file Institution billing: plan, seats, invoices, the card portal.
+ *
+ * @remarks
+ * Two components and no logic of its own. `BillingPanel` is the whole billing
+ * console — checkout, polling a waiting crypto intent, returning from Stripe,
+ * opening the portal — and it is shared with the student premium page so the two
+ * cannot diverge. `VideoAgentCard` points its upgrade CTA back at this page rather
+ * than the student premium page.
+ *
+ * What an institution is billed for is the account, not the member: every user in
+ * this tenant shares one subscription, which is why there is no per-member charge
+ * anywhere in this file.
+ */
 import BillingPanel from "../../components/billing/BillingPanel"
 import VideoAgentCard from "../../components/premium/VideoAgentCard"
 

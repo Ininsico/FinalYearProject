@@ -1,3 +1,14 @@
+/**
+ * @file Institution productions — an honest empty state.
+ *
+ * @remarks
+ * No API call, because there is nothing behind it yet: the orchestration engine
+ * that would run a production is not built. The page names the state rather than
+ * showing a spinner that never resolves, and routes the CTA to `/contact` so the
+ * request is at least captured.
+ *
+ * When productions land, this is the file to replace.
+ */
 import { useNavigate } from "react-router-dom"
 import { Plus } from "@phosphor-icons/react"
 
