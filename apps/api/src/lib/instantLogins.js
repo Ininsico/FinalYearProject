@@ -1,9 +1,13 @@
 /**
  * @file Demo identities behind the one-click sign-in buttons.
  *
- * Three real accounts — one student, one institution owner, one admin — so the
- * three consoles can be compared side by side without anyone signing up. They are
- * real rows with real roles; nothing about the dashboards is faked.
+ * Five real accounts — two students (Free, Pro), two institution identities
+ * (Owner, Member) and one admin — so the consoles can be compared side by side
+ * without anyone signing up. They are real rows with real roles; nothing about
+ * the dashboards is faked. The Pro student starts on the paid `student-pro`
+ * plan and the two institution identities share one "Instant Demo
+ * Institute", so the premium and the institution surfaces are reachable in
+ * one click.
  *
  * @remarks
  * **Off unless `INSTANT_LOGIN=true`.** `ensureInstantLogins` returns `null` and
@@ -18,9 +22,9 @@
  * page offers it as a one-click fill. That is only acceptable because this
  * endpoint answers with an empty list when the feature is off.
  *
- * The institution account owns "Instant Demo Institute", created once and reused;
- * that tenant is also what `dictionarySeed.js` hangs half the starter catalogue
- * off.
+ * The institution identities own "Instant Demo Institute", created once and
+ * reused; that tenant is also what `dictionarySeed.js` hangs half the starter
+ * catalogue off.
  */
 import { env } from '../config/env.js'
 import User, { hashPassword } from '../models/User.js'

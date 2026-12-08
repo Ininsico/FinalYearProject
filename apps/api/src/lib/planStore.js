@@ -19,6 +19,10 @@
  * The fallback is deliberately **insert-only**: `$setOnInsert` never overwrites a
  * row an admin has edited, so adding a plan in code adds it on the next boot
  * without resetting the others.
+ *
+ * The account-type ↔ audience mapping lives in `config/plans.js`
+ * (`audienceForAccountType`, `planSoldToAccount`) and is re-exported here so
+ * routes and lib modules can import it from one place.
  */
 import Plan from '../models/Plan.js'
 import { PLANS, audienceForAccountType, planSoldToAccount } from '../config/plans.js'

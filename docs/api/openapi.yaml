@@ -1741,7 +1741,8 @@ paths:
       operationId: demoIdentities
       summary: Demo sign-in buttons
       description: |
-        Returns the one-identity-per-role demo accounts, **including the demo
+        Returns the demo accounts — two students (Free, Pro), two institution
+        identities (Owner, Member) and one admin — **including the demo
         password**, only when `INSTANT_LOGIN=true`. Empty otherwise, so this is
         safe to expose.
       tags: [Auth]
@@ -1774,6 +1775,10 @@ paths:
                         summary:
                           type: string
                         password:
+                          type: string
+                        plan:
+                          type: string
+                        institution:
                           type: string
 
   /api/auth/forgot-password:
@@ -2433,7 +2438,8 @@ paths:
         Guards that matter:
 
         - A free plan is rejected (`400`) — there is nothing to charge.
-        - The plan's audience must match the account type.
+        - The plan must be sold to the account's audience; a user cannot
+          checkout an institution plan and vice versa.
         - A live card subscription blocks crypto checkout (`409`), so the same
           period cannot be charged twice.
         - Starting card checkout expires any waiting crypto intent.

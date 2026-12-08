@@ -10,10 +10,16 @@
  * keys and every entry point can answer `503` instead of throwing at import time.
  *
  * **Prices mirror the editable catalogue.** A Stripe price is found by a stable
- * lookup key `fablet_<planId>` and reused only while its amount, currency and
- * interval still match the `plans` row. After an admin price edit the mismatch is
+ * lookup key `fablet_<planId>` and reused only while its unit amount, currency
+ * and interval still match the plan — the unit amount is USD at par with the
+ * plan's USDT list figure. After an admin price edit the mismatch is
  * detected, a new price is created, and the lookup key is transferred to it — so
  * existing subscriptions keep their old price while new checkouts get the new one.
+ *
+ * **Card prices are USD at par.** Plans are listed in USDT, but a card checkout
+ * charges USD at par with the list price, so the Checkout page shows the same
+ * figure as the crypto flow; `adaptive_pricing` is therefore disabled in
+ * `startStripeCheckout` so Stripe does not convert and diverge.
  *
  * **`applyStripeSubscription` is the single state-application function.** Checkout
  * confirmation and every webhook event funnel through it. It only writes when a

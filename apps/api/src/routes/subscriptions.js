@@ -25,6 +25,10 @@
  *   period cannot be charged twice
  * - starting a card checkout expires any waiting crypto intent
  *
+ * A plan must be sold to the account's audience: a user cannot checkout an
+ * institution plan and an institution cannot checkout a student plan (`400`).
+ * The plan list is already audience-filtered via `audienceForAccountType`.
+ *
  * `POST /confirm` exists because crypto has no webhook. The client polls it while
  * the payment window is open; it reconciles against Binance deposit history and
  * settles nothing until the money is actually there.
